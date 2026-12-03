@@ -43,9 +43,14 @@ Use the `assets/pirkkala.ttf` font for text. Use text minimally. Pirkkala is a p
      - Color sensor: The pet asks to see red, green or blue (the prompt shows a swatch of the color). It is fulfilled when the APDS9960's channel for that color reads at least 1.5 times each of the other two (`PET_COLOR_RATIO`). If the request is fulfilled within 30 seconds, `health += 15`; if not `health -= 15`.
      - Pedometer: The pet asks to go on a walk. If the pedometer counts 10 new steps (`PET_WALK_STEPS`) within 30 seconds, `health += 15`; if not `health -= 15`.
      - Microphone: The pet asks to hear music. If the microphone reads at least 60 dB SPL (`PET_MUSIC_DB`) for 5 seconds in total (`PET_MUSIC_S`) within 30 seconds, `health += 15`; if not `health -= 15`.
-     - These surprises come at random intervals of 10 to 20 minutes of awake time, one at a time, with the three kinds equally likely.
+     - These surprises come at random intervals of one to two times the interval setting (10 minutes by default, so 10 to 20 minutes) of awake time, one at a time, with the three kinds equally likely.
 - All health changes should be accompanied by a brief popup in the upper left corner of the screen showing the value changed (red if negative, green if positive).
-- Data: `health` is saved to `pet.state` every 60 seconds and when the daemon stops, so a shutdown freezes the pet (a dead pet stays dead) rather than resetting it.
+- Settings: a button marked "*" at the top right of the Pet screen opens a settings page (the "*" is filled black while it is open; tap it or "pet" to close). Each row is one setting; a tap on the row changes it, and "on" is filled black:
+     - Events: on/off (default on). Off cancels a surprise in progress without a penalty, and no more come until it is on again.
+     - Interval: 1m / 5m / 10m (default 10m), the base of the surprise interval above. A change reschedules the next surprise at once. Greyed while events are off.
+     - Screen sleep: on/off (default on). When on, the screen turns off after five minutes without motion from the LSM6DSOX (more than `SCREEN_MOTION_MIN` m/s² beyond 1 g) or a tap, and nothing is drawn while it is off. Motion or a tap turns it back on; that tap does nothing else. The backlight is wired to power, so it stays lit; only the panel and the UI's drawing stop.
+  The daemon stores the settings with the pet and publishes them in every JSON line. A new pet keeps them.
+- Data: `health` and the settings are saved to `pet.state` every 60 seconds, when a setting changes, and when the daemon stops, so a shutdown freezes the pet (a dead pet stays dead) rather than resetting it.
 
 **Data:**
 - Visuals: line graphs drawn with Pillow by `render_graph` in `src/ui/display.py`, as currently implemented. Each screen shows one metric (CO2 in ppm, temperature in C, air quality as the VOC index, noise in dB SPL). From top to bottom it has the title, the current value in large text with its unit, and a line graph with min/max labels on the y axis and time labels on the x axis. Text is black at 16 px for the title and labels and 48 px for the value; secondary text (unit, axis labels, status messages) is grey. Missing samples break the line, and when the latest value is missing "no data" replaces the value.
