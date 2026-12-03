@@ -17,6 +17,12 @@ void ipc_reset(struct ipc *p, int max_clients)
     p->max_clients = max_clients > IPC_MAX_CLIENTS ? IPC_MAX_CLIENTS : max_clients;
     for (int i = 0; i < IPC_MAX_CLIENTS; i++)
         p->clients[i].fd = -1;
+    ipc_settings_clear(p);
+}
+
+void ipc_settings_clear(struct ipc *p)
+{
+    p->set = (struct ipc_settings){ -1, -1, -1 };
 }
 
 static int fill_addr(struct sockaddr_un *addr, const char *path)
@@ -146,6 +152,19 @@ void ipc_drop(struct ipc *p, int slot)
     cl->fd = -1;
 }
 
+/* "<prefix><N>" with lo <= N <= hi: stores N in *out. */
+static void parse_cmd(const char *text, const char *prefix, long lo, long hi, int *out)
+{
+    size_t k = strlen(prefix);
+    char *end;
+
+    if (strncmp(text, prefix, k) != 0)
+        return;
+    long v = strtol(text + k, &end, 10);
+    if (end != text + k && *end == '\0' && v >= lo && v <= hi)
+        *out = (int)v;
+}
+
 static void handle_line(struct ipc *p, struct ipc_client *cl, const char *line, size_t len)
 {
     char text[IPC_LINE_MAX + 1];
@@ -154,14 +173,12 @@ static void handle_line(struct ipc *p, struct ipc_client *cl, const char *line, 
         len--;
     memcpy(text, line, len);
     text[len] = '\0';
-    if (strcmp(text, "tap") == 0) {
+    if (strcmp(text, "tap") == 0)
         p->taps++;
-    } else if (strncmp(text, "history ", 8) == 0) {
-        char *end;
-        long m = strtol(text + 8, &end, 10);
-        if (end != text + 8 && *end == '\0' && m > 0 && m <= 100000)
-            cl->history_req = (int)m;
-    }
+    parse_cmd(text, "history ", 1, 100000, &cl->history_req);
+    parse_cmd(text, "set events ", 0, 1, &p->set.events);
+    parse_cmd(text, "set event_min ", 1, 60, &p->set.event_min); /* PET_EVENT_MIN_MAX */
+    parse_cmd(text, "set screen_sleep ", 0, 1, &p->set.screen_sleep);
 }
 
 void ipc_client_input(struct ipc *p, int slot)
@@ -247,7 +264,8 @@ int ipc_format_json(char *buf, size_t size, time_t t, const struct readings *r,
     int n = snprintf(buf, size,
                      "{\"t\":%lld,\"co2\":%s,\"temp_c\":%s,\"rh\":%s,\"voc\":%s,"
                      "\"light\":%s,\"red\":%s,\"green\":%s,\"blue\":%s,\"proximity\":%s,\"motion\":%s,\"steps\":%s,\"db\":%s,"
-                     "\"health\":%d,\"state\":\"%s\",\"task\":%s}\n",
+                     "\"health\":%d,\"state\":\"%s\",\"task\":%s,"
+                     "\"events\":%s,\"event_min\":%d,\"screen_sleep\":%s}\n",
                      (long long)t,
                      num(b[0], sizeof(b[0]), r->co2, 0),
                      num(b[1], sizeof(b[1]), r->temp_c, 1),
@@ -261,7 +279,8 @@ int ipc_format_json(char *buf, size_t size, time_t t, const struct readings *r,
                      num(b[6], sizeof(b[6]), r->motion, 2),
                      num(b[7], sizeof(b[7]), r->steps, 0),
                      num(b[8], sizeof(b[8]), r->db, 1),
-                     pet->health, pet->state, task);
+                     pet->health, pet->state, task, pet->events ? "true" : "false",
+                     pet->event_min, pet->screen_sleep ? "true" : "false");
     if (n < 0 || (size_t)n >= size)
         return -1;
     return n;

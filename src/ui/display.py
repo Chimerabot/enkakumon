@@ -9,7 +9,9 @@ Run on its own to calibrate touch: python src/ui/display.py.
 Acceptance tests (on the Pi):
   Every screen has "pet" and "data" buttons at the bottom; the current one is
   filled black. Pet: the sprite frame for the state, a health bar (red at or
-  below 50) and, during a surprise, its prompt (a swatch for color tasks).
+  below 50), a "*" settings button at the top right and, during a surprise,
+  its prompt (a swatch for color tasks). Settings: rows for events (on/off),
+  interval (1m/5m/10m) and screen sleep (on/off); "on" is filled black.
   Data: the metric's name in its color (tap for the next screen) and the time
   period (tap for the next period) at the top; the current value (orange
   above warn, red above 1.5x warn); a line graph with a dashed orange warn
@@ -25,8 +27,10 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 WIDTH, HEIGHT = 240, 320
-TOP_H = 32       # Data: the screen and period buttons
+TOP_H = 32       # Data: the screen and period buttons; Pet: the "*" button
 PERIOD_X = 176   # Data: taps right of this change the period
+STAR_X = 208     # Pet: taps right of this (in the top bar) open or close settings
+ROW_H = 64       # Settings: one row per setting, from TOP_H down
 NAV_Y = 288      # all: the pet / data buttons
 
 BLACK, WHITE, GREY = (0, 0, 0), (255, 255, 255), (110, 110, 110)
@@ -96,6 +100,15 @@ def _top(d, title, color, period=None):
     d.line([(0, TOP_H - 1), (WIDTH, TOP_H - 1)], fill=GREY)
 
 
+def _star(d, on):
+    """The settings button: filled black while settings are open."""
+    if on:
+        d.rectangle([STAR_X, 0, WIDTH - 1, TOP_H - 1], fill=BLACK)
+    cx, cy, fill = (STAR_X + WIDTH) // 2, TOP_H // 2, WHITE if on else BLACK
+    for dx, dy in ((0, 8), (7, 4), (7, -4)):  # drawn: Pirkkala's "*" is a dot
+        d.line([(cx - dx, cy - dy), (cx + dx, cy + dy)], fill=fill, width=2)
+
+
 def draw_popup(img, delta):
     """A health change at the top left: green if positive, red if negative."""
     d = ImageDraw.Draw(img)
@@ -110,13 +123,14 @@ def render_pet(health, state, task):
     if state not in STATES or not isinstance(health, int):
         return render_message("no pet data")
     img, d = _canvas()
+    _star(d, False)
     if state == "dead":
-        _center(d, 8, "tap to hatch")
+        _center(d, 8, "tap to hatch", x1=STAR_X)
     elif task in TASK_COLORS:
-        _center(d, 8, "show me", x1=WIDTH - 40)
-        d.rectangle([WIDTH - 56, 4, WIDTH - 32, 27], fill=TASK_COLORS[task])
+        _center(d, 8, "show me", x1=STAR_X - 40)
+        d.rectangle([STAR_X - 32, 4, STAR_X - 8, 27], fill=TASK_COLORS[task])
     elif task in TASK_TEXT:
-        _center(d, 8, TASK_TEXT[task])
+        _center(d, 8, TASK_TEXT[task], x1=STAR_X)
     frame = _frame(state)
     img.paste(frame, ((WIDTH - frame.width) // 2, 36), frame)
 
@@ -213,6 +227,30 @@ def render_other(rgb, proximity, steps, light):
     return img
 
 
+def render_settings(events, event_min, screen_sleep):
+    """Pet side: one row per setting (events, interval, screen sleep); a tap
+    on a row changes it. None = unknown."""
+    img, d = _canvas()
+    d.text((8, 8), "settings", font=_font(), fill=BLACK)
+    _star(d, True)
+    d.line([(0, TOP_H - 1), (STAR_X, TOP_H - 1)], fill=GREY)
+
+    def onoff(v):
+        return "--" if v is None else "on" if v else "off"
+
+    rows = (("events", onoff(events), events is True),
+            ("interval", "--" if event_min is None else f"{event_min}m", False),
+            ("screen sleep", onoff(screen_sleep), screen_sleep is True))
+    for i, (label, value, on) in enumerate(rows):
+        y = TOP_H + i * ROW_H
+        d.text((8, y + 24), label, font=_font(), fill=GREY if i == 1 and events is False else BLACK)
+        d.rectangle([160, y + 16, 232, y + 47], fill=BLACK if on else WHITE, outline=BLACK)
+        _center(d, y + 24, value, WHITE if on else BLACK, 160, 232)
+        d.line([(0, y + ROW_H - 1), (WIDTH, y + ROW_H - 1)], fill=GREY)
+    _nav(d, "pet")
+    return img
+
+
 def render_message(text):
     img, d = _canvas()
     _center(d, HEIGHT // 2 - 8, text)
@@ -258,6 +296,17 @@ class Display:
 
     def blank(self):
         self.show(Image.new("RGB", (WIDTH, HEIGHT), BLACK))  # screen off
+
+    def sleep(self):
+        """Panel off (ILI9341 DISPOFF, then SLPIN). The backlight is not
+        switchable on this wiring, so it stays lit."""
+        self._disp.write(0x28)
+        self._disp.write(0x10)
+
+    def wake(self):
+        self._disp.write(0x11)  # SLPOUT: 120 ms before the next command
+        time.sleep(0.12)
+        self._disp.write(0x29)  # DISPON
 
     def get_tap(self):
         """One (x, y) per press, or None. A press ends after RELEASE_READS

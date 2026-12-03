@@ -19,17 +19,20 @@ static void reset_window(struct pet *p)
     memset(p->n, 0, sizeof(p->n));
 }
 
-/* No task; the next one starts 10-20 min of awake time from now. */
+/* No task; the next one starts event_min to 2 x event_min of awake time from now. */
 static void schedule_next(struct pet *p)
 {
+    long gap = 60L * p->set.event_min;
+
     p->task = TASK_NONE;
-    p->task_s = PET_TASK_GAP_MIN + random() % (PET_TASK_GAP_MAX - PET_TASK_GAP_MIN + 1);
+    p->task_s = gap + random() % (gap + 1);
 }
 
 void pet_init(struct pet *p, const struct conf *c)
 {
     memset(p, 0, sizeof(*p));
     p->conf = c;
+    p->set = (struct pet_settings){ .events = true, .event_min = PET_EVENT_MIN, .screen_sleep = true };
     p->health = PET_HEALTH_START;
     p->last_steps = NAN;
     schedule_next(p);
@@ -120,8 +123,7 @@ void pet_update(struct pet *p, const struct readings *r, double dt)
     }
 
     if (p->task == TASK_NONE) {
-        p->task_s -= dt;
-        if (p->task_s <= 0) {
+        if (p->set.events && (p->task_s -= dt) <= 0) {
             long k = random() % 3;
             pet_start_task(p, k == 0 ? (enum pet_task)(TASK_RED + random() % 3)
                               : k == 1 ? TASK_WALK : TASK_MUSIC);
@@ -144,8 +146,20 @@ void pet_update(struct pet *p, const struct readings *r, double dt)
 
 void pet_tap(struct pet *p)
 {
-    if (p->health == 0)
-        pet_init(p, p->conf);
+    if (p->health != 0)
+        return;
+    struct pet_settings s = p->set; /* a new pet, same settings */
+    pet_init(p, p->conf);
+    pet_configure(p, &s);
+}
+
+void pet_configure(struct pet *p, const struct pet_settings *s)
+{
+    bool reschedule = s->events != p->set.events || s->event_min != p->set.event_min;
+
+    p->set = *s;
+    if (reschedule && p->health > 0)
+        schedule_next(p); /* also cancels a running surprise, without penalty */
 }
 
 enum pet_state pet_state(const struct pet *p)
@@ -202,11 +216,12 @@ static int fsync_dir(const char *path)
 
 int pet_save(const struct pet *p, const char *path)
 {
-    char tmp[PATH_MAX], buf[32];
+    char tmp[PATH_MAX], buf[96];
     int fd = -1;
     const char *step = "path";
 
-    int len = snprintf(buf, sizeof(buf), "health=%d\n", p->health);
+    int len = snprintf(buf, sizeof(buf), "health=%d\nevents=%d\nevent_min=%d\nscreen_sleep=%d\n",
+                       p->health, p->set.events, p->set.event_min, p->set.screen_sleep);
     int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     if (n < 0 || (size_t)n >= sizeof(tmp)) {
         errno = ENAMETOOLONG;
@@ -249,10 +264,26 @@ fail:
     return -1;
 }
 
+/* "key=N\n" with lo <= N <= hi. */
+static bool parse_line(const char *line, const char *key, long lo, long hi, long *out)
+{
+    size_t k = strlen(key);
+    char *end;
+
+    if (strncmp(line, key, k) != 0 || line[k] != '=')
+        return false;
+    errno = 0;
+    *out = strtol(line + k + 1, &end, 10);
+    return errno == 0 && end != line + k + 1 && (*end == '\n' || *end == '\0') && *out >= lo &&
+           *out <= hi;
+}
+
 int pet_load(struct pet *p, const char *path)
 {
     char line[32];
-    const char *why = "corrupt";
+    const char *why = NULL;
+    long health = -1, v;
+    struct pet_settings s = p->set; /* lines after health are optional */
 
     FILE *f = fopen(path, "re");
     if (f == NULL) {
@@ -260,14 +291,17 @@ int pet_load(struct pet *p, const char *path)
                 errno == ENOENT ? "no saved state" : strerror(errno));
         return -1;
     }
-    if (fgets(line, sizeof(line), f) != NULL && strncmp(line, "health=", 7) == 0) {
-        char *end;
-        errno = 0;
-        long v = strtol(line + 7, &end, 10);
-        if (errno == 0 && end != line + 7 && (*end == '\n' || *end == '\0') && v >= 0 && v <= 100) {
-            p->health = (int)v;
-            why = NULL;
-        }
+    if (fgets(line, sizeof(line), f) == NULL || !parse_line(line, "health", 0, 100, &health))
+        why = "corrupt";
+    while (why == NULL && fgets(line, sizeof(line), f) != NULL) {
+        if (parse_line(line, "events", 0, 1, &v))
+            s.events = v;
+        else if (parse_line(line, "event_min", 1, PET_EVENT_MIN_MAX, &v))
+            s.event_min = (int)v;
+        else if (parse_line(line, "screen_sleep", 0, 1, &v))
+            s.screen_sleep = v;
+        else
+            why = "corrupt";
     }
     if (ferror(f))
         why = "read error";
@@ -277,5 +311,7 @@ int pet_load(struct pet *p, const char *path)
         fprintf(stderr, "enkakumond: pet: %s: %s, starting a new pet\n", path, why);
         return -1;
     }
+    p->health = (int)health;
+    pet_configure(p, &s);
     return 0;
 }

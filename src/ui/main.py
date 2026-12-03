@@ -10,12 +10,21 @@ Data, the top-left button cycles the screen (four metrics, then "other") and
 the top-right one the period. The 10-minute view is drawn from the live
 lines; longer periods are asked of the daemon ("history <minutes>") and
 refreshed each minute. On Pet, a tap is sent to the daemon (it hatches a new
-pet if this one is dead). Any health change pops up for POPUP_S.
+pet if this one is dead), except on the "*" button, which opens settings.
+A tap on a setting sends "set <name> <value>"; the daemon stores the
+settings and echoes them in every line. Any health change pops up for POPUP_S.
+
+Screen sleep (if the screen_sleep setting is on): after SCREEN_SLEEP_S
+without motion (SCREEN_MOTION_MIN, m/s^2 beyond 1 g) or a tap, the panel is turned
+off and nothing is drawn or asked for. Motion or a tap wakes it; that tap
+does nothing else.
 
 Acceptance tests (on the Pi):
   the Pet side shows on start; buttons respond in under 1 s; the CO2 graph
   fills over time; the 1 h to 48 h periods show stored history, with a
-  dashed grey line where the device was off; restarting the daemon shows
+  dashed grey line where the device was off; "*" opens settings and each row
+  changes within 1 s and survives a reboot; with screen sleep on, 5 min of
+  stillness turns the screen off and a shake or tap wakes it; restarting the daemon shows
   "daemon offline", then recovers with the outage drawn as a gap; SIGTERM
   blanks the screen and exits 0 (1 = config error, 2 = display init failed).
 """
@@ -46,6 +55,8 @@ GAP_S = 2.5         # a longer silence is recorded as missing samples
 REFRESH_S = 60.0    # history gains one record a minute
 ASK_AGAIN_S = 5.0   # re-ask if a history request got no answer
 POPUP_S = 2.0
+SCREEN_SLEEP_S = 300.0
+EVENT_MINS = (1, 5, 10)  # the interval setting's choices
 
 
 def log(msg):
@@ -111,6 +122,19 @@ def recent_steps(counts):
     return total
 
 
+def setting_tap(row, latest):
+    """The (JSON key, new value) for a tap on a settings row, or None."""
+    if row == 0:
+        return "events", latest.get("events") is False
+    if row == 1:
+        m = latest.get("event_min")
+        return "event_min", EVENT_MINS[(EVENT_MINS.index(m) + 1) % len(EVENT_MINS)
+                                      if m in EVENT_MINS else -1]
+    if row == 2:
+        return "screen_sleep", latest.get("screen_sleep") is False
+    return None
+
+
 def main(argv):
     try:
         conf = confmod.load(argv[1] if len(argv) > 1 else confmod.DEFAULT_PATH)
@@ -144,12 +168,17 @@ def main(argv):
     next_connect = 0.0
     last_line_at = None    # kept across reconnects, so outages become gaps
     popup, popup_until = 0, 0.0
+    motion_min = conf.get("SCREEN_MOTION_MIN", 0.5)
+    screen_on, still_since = True, time.monotonic()
 
     while not stop:
         if client.sock is None and time.monotonic() >= next_connect and not client.connect():
             next_connect = time.monotonic() + RETRY_S
         if client.sock is None:
             if not offline_shown:
+                if not screen_on:
+                    disp.wake()
+                    screen_on, still_since = True, time.monotonic()
                 disp.show(ui.render_message("daemon offline"))
                 offline_shown = True
             time.sleep(POLL_S)
@@ -188,6 +217,9 @@ def main(argv):
                 last_line_at = now
                 for key, q in live.items():
                     q.append(number(data.get(key)))
+                motion = number(data.get("motion"))
+                if motion is not None and motion >= motion_min:
+                    still_since = now
                 old, new = number(latest.get("health")), number(data.get("health"))
                 if old is not None and new is not None and new != old:
                     popup, popup_until = new - old, now + POPUP_S
@@ -200,6 +232,18 @@ def main(argv):
 
         tap = disp.get_tap()
         if tap is not None:
+            still_since = now
+            if not screen_on:
+                tap = None  # this tap only wakes the screen
+        want_on = latest.get("screen_sleep") is False or now - still_since < SCREEN_SLEEP_S
+        if want_on and not screen_on:
+            disp.wake()
+            screen_on, redraw = True, True
+        elif screen_on and not want_on:
+            disp.sleep()
+            screen_on = False
+
+        if tap is not None:
             x, y = tap
             if y >= ui.NAV_Y:
                 side = "pet" if x < ui.WIDTH // 2 else "data"
@@ -208,10 +252,20 @@ def main(argv):
                     period = (period + 1) % len(PERIODS)
                 else:
                     screen = (screen + 1) % (len(METRICS) + 1)
+            elif side != "data" and y < ui.TOP_H and x >= ui.STAR_X:
+                side = "settings" if side == "pet" else "pet"
+            elif side == "settings":
+                change = setting_tap((y - ui.TOP_H) // ui.ROW_H, latest)
+                if change is not None:
+                    key, value = change
+                    client.send(f"set {key} {int(value)}\n")
+                    latest = {**latest, key: value}  # shown now; the daemon's next line confirms
             elif side == "pet":
                 client.send("tap\n")
             redraw = True
 
+        if not screen_on:
+            continue
         minutes, label = PERIODS[period]
         wants_history = side == "data" and screen != OTHER and minutes > PERIODS[0][0]
         if wants_history and (hist.get("hist") != minutes or now - hist_at >= REFRESH_S) \
@@ -223,6 +277,9 @@ def main(argv):
             continue
         if side == "pet":
             img = ui.render_pet(number(latest.get("health")), latest.get("state"), latest.get("task"))
+        elif side == "settings":
+            img = ui.render_settings(latest.get("events"), number(latest.get("event_min")),
+                                     latest.get("screen_sleep"))
         elif screen == OTHER:
             rgb = tuple(number(latest.get(k)) for k in ("red", "green", "blue"))
             img = ui.render_other(rgb, number(latest.get("proximity")),

@@ -90,6 +90,26 @@ static void print_line(const struct readings *r)
     }
 }
 
+/* Applies settings sent by a client. Returns true if any changed. */
+static bool apply_settings(void)
+{
+    struct ipc_settings *req = &d.ipc.set;
+    struct pet_settings s = d.pet.set;
+
+    if (req->events >= 0)
+        s.events = req->events;
+    if (req->event_min >= 0)
+        s.event_min = req->event_min;
+    if (req->screen_sleep >= 0)
+        s.screen_sleep = req->screen_sleep;
+    ipc_settings_clear(&d.ipc);
+    if (s.events == d.pet.set.events && s.event_min == d.pet.set.event_min &&
+        s.screen_sleep == d.pet.set.screen_sleep)
+        return false;
+    pet_configure(&d.pet, &s);
+    return true;
+}
+
 static void cycle(void)
 {
     struct timespec t0, t1;
@@ -107,13 +127,17 @@ static void cycle(void)
     d.last_cycle = t0;
     for (; d.ipc.taps > 0; d.ipc.taps--)
         pet_tap(&d.pet);
+    bool save_now = apply_settings();
     pet_update(&d.pet, &r, dt);
     struct pet_status ps = {
         .health = d.pet.health,
         .state = pet_state_name(pet_state(&d.pet)),
         .task = pet_task_name(d.pet.task),
+        .events = d.pet.set.events,
+        .event_min = d.pet.set.event_min,
+        .screen_sleep = d.pet.set.screen_sleep,
     };
-    if (t0.tv_sec - d.last_save >= d.conf.pet_save_s) {
+    if (save_now || t0.tv_sec - d.last_save >= d.conf.pet_save_s) {
         pet_save(&d.pet, d.conf.pet_path); /* logs its own failure */
         d.last_save = t0.tv_sec;
     }

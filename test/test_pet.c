@@ -65,7 +65,7 @@ static void test_defaults(void)
     CHECK(p.health == 100);
     CHECK(pet_state(&p) == PET_IDLE);
     CHECK(p.task == TASK_NONE);
-    CHECK(p.task_s >= PET_TASK_GAP_MIN && p.task_s <= PET_TASK_GAP_MAX);
+    CHECK(p.task_s >= 600 && p.task_s <= 1200); /* 10-20 min by default */
     CHECK(strcmp(pet_state_name(PET_UNHEALTHY), "unhealthy") == 0);
     CHECK(strcmp(pet_state_name(PET_DEAD), "dead") == 0);
     CHECK(pet_task_name(TASK_NONE) == NULL);
@@ -204,7 +204,7 @@ static void test_tasks(void)
     r.steps = 9;
     run(&p, &r, 1);
     CHECK(p.task == TASK_NONE && p.health == 65);
-    CHECK(p.task_s >= PET_TASK_GAP_MIN);
+    CHECK(p.task_s >= 600);
 
     p = fresh(50);
     pet_start_task(&p, TASK_WALK);
@@ -261,6 +261,60 @@ static void test_tasks(void)
     CHECK(p.health == 35);
 }
 
+static void test_settings(void)
+{
+    struct readings r = clean();
+    struct pet p = fresh(50);
+    struct pet_settings s = p.set;
+
+    /* events off: a running surprise is cancelled without a penalty, and no
+     * new one starts */
+    pet_start_task(&p, TASK_WALK);
+    s.events = false;
+    pet_configure(&p, &s);
+    CHECK(p.task == TASK_NONE && p.health == 50);
+    run(&p, &r, 3 * 3600);
+    CHECK(p.task == TASK_NONE);
+
+    /* events on at 1 min: the next one comes within 1-2 min */
+    s.events = true;
+    s.event_min = 1;
+    pet_configure(&p, &s);
+    CHECK(p.task_s >= 60 && p.task_s <= 120);
+    for (int t = 0; t < 120 && p.task == TASK_NONE; t++)
+        run(&p, &r, 1);
+    CHECK(p.task != TASK_NONE);
+
+    /* a new interval reschedules at once */
+    p = fresh(50);
+    s = p.set;
+    s.event_min = 5;
+    pet_configure(&p, &s);
+    CHECK(p.task_s >= 300 && p.task_s <= 600);
+
+    /* screen_sleep alone leaves a running surprise alone */
+    pet_start_task(&p, TASK_MUSIC);
+    s.screen_sleep = false;
+    pet_configure(&p, &s);
+    CHECK(p.task == TASK_MUSIC && !p.set.screen_sleep);
+
+    /* hatching keeps the settings */
+    p = fresh(0);
+    s = (struct pet_settings){ .events = false, .event_min = 1, .screen_sleep = false };
+    pet_configure(&p, &s);
+    pet_tap(&p);
+    CHECK(p.health == 100 && !p.set.events && p.set.event_min == 1 && !p.set.screen_sleep);
+}
+
+static void write_file(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    if (f == NULL || fputs(text, f) == EOF || fclose(f) != 0) {
+        perror(path);
+        exit(2);
+    }
+}
+
 static void test_save_load(void)
 {
     char dir[] = "/tmp/enkakumon-pet-XXXXXX";
@@ -283,16 +337,29 @@ static void test_save_load(void)
     CHECK(pet_save(&p, path) == 0);
     CHECK(pet_load(&q, path) == 0 && pet_state(&q) == PET_DEAD); /* death is saved too */
 
+    /* settings are saved too */
+    p = fresh(42);
+    p.set = (struct pet_settings){ .events = false, .event_min = 5, .screen_sleep = false };
+    q = fresh(100);
+    CHECK(pet_save(&p, path) == 0);
+    CHECK(pet_load(&q, path) == 0 && q.health == 42 && !q.set.events && q.set.event_min == 5 &&
+          !q.set.screen_sleep);
+
+    /* a file from before settings existed keeps the default settings */
+    write_file(path, "health=33\n");
+    q = fresh(100);
+    CHECK(pet_load(&q, path) == 0 && q.health == 33 && q.set.events && q.set.event_min == 10 &&
+          q.set.screen_sleep);
+
     fprintf(stderr, "--- expected pet errors follow ---\n");
-    const char *bad[] = { "health=abc\n", "health=101\n", "health=-1\n", "junk\n", "", "health=5x\n" };
+    const char *bad[] = { "health=abc\n", "health=101\n", "health=-1\n", "junk\n", "", "health=5x\n",
+                          "health=5\nevents=2\n", "health=5\nevent_min=0\n",
+                          "health=5\nevent_min=61\n", "health=5\nscreen_sleep=x\n",
+                          "events=0\nhealth=5\n", "health=5\nfoo=1\n" };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
-        FILE *f = fopen(path, "w");
-        if (f == NULL || fputs(bad[i], f) == EOF || fclose(f) != 0) {
-            perror(path);
-            exit(2);
-        }
+        write_file(path, bad[i]);
         q = fresh(100);
-        CHECK(pet_load(&q, path) == -1 && q.health == 100);
+        CHECK(pet_load(&q, path) == -1 && q.health == 100 && q.set.events && q.set.event_min == 10);
     }
     CHECK(unlink(path) == 0);
     CHECK(pet_load(&q, path) == -1 && q.health == 100);
@@ -313,6 +380,7 @@ int main(void)
     test_states_and_sleep();
     test_death();
     test_tasks();
+    test_settings();
     test_save_load();
 
     printf("%d checks, %d failures\n", checks, failures);
