@@ -34,7 +34,7 @@ static int read_lines(const char *path)
 
 int main(void)
 {
-    char base[] = "/tmp/enkakumon-metrics-XXXXXX", dir[PATH_MAX], path[PATH_MAX];
+    char base[] = "/tmp/enkakumon-metrics-XXXXXX", dir[256], path[PATH_MAX];
     struct metrics m;
     struct cycle_timing c = { .unix_ms = 1700000000123LL, .missed = 2, .jitter_us = 150,
                               .detect_us = 40150, .total_us = 42000, .store_us = -1,
