@@ -26,6 +26,7 @@ struct conf {
     int max_clients;
     char heartbeat_path[CONF_STR_MAX];
     char history_path[CONF_STR_MAX];
+    char log_dir[CONF_STR_MAX];
 
     /* Health system (src/analysis/pet.c) */
     char pet_path[CONF_STR_MAX];

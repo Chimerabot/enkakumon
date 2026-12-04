@@ -34,6 +34,7 @@ static const struct key keys[] = {
     { "PET_PATH", K_STR, offsetof(struct conf, pet_path) },
     { "PET_SAVE_S", K_INT, offsetof(struct conf, pet_save_s) },
     { "HISTORY_PATH", K_STR, offsetof(struct conf, history_path) },
+    { "LOG_DIR", K_STR, offsetof(struct conf, log_dir) },
     { "PET_CO2_MAX", K_DBL, offsetof(struct conf, pet_co2_max) },
     { "PET_TEMP_MAX", K_DBL, offsetof(struct conf, pet_temp_max) },
     { "PET_VOC_MAX", K_DBL, offsetof(struct conf, pet_voc_max) },
@@ -66,6 +67,7 @@ void conf_defaults(struct conf *c)
     strcpy(c->pet_path, "pet.state");
     c->pet_save_s = 60;
     strcpy(c->history_path, "history.bin");
+    strcpy(c->log_dir, "logs/daemon");
     c->pet_co2_max = 1300;
     c->pet_temp_max = 30;
     c->pet_voc_max = 150;

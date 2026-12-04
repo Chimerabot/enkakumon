@@ -4,6 +4,7 @@
 #   make test       unit tests
 #   make asan       unit tests under AddressSanitizer + UBSan
 #   make memcheck   unit tests under valgrind
+#   make tools      evaluation tools in build/ (docs/EVALUATION.md)
 #   sudo make install  install and enable both systemd units, so the daemon
 #                   and the UI start at every boot (run make first)
 #   make soakcheck  run the daemon for SOAK_S seconds (default 1 h) and fail if
@@ -18,11 +19,12 @@ CPPFLAGS = -D_GNU_SOURCE -Isrc -MMD -MP
 LDLIBS   = -lasound -lpthread -lm
 ASAN     = -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
 
-LIB_SRC  = src/conf.c src/i2c.c src/sensors.c src/mic.c src/ipc.c src/history.c src/analysis/pet.c \
-           src/vendor/sensirion_gas_index_algorithm.c
+LIB_SRC  = src/conf.c src/i2c.c src/sensors.c src/mic.c src/ipc.c src/history.c src/metrics.c \
+           src/analysis/pet.c src/vendor/sensirion_gas_index_algorithm.c
 LIB_OBJ  = $(LIB_SRC:%.c=build/%.o)
 MAIN_OBJ = build/src/main.o
-TESTS    = test_main test_pet test_history
+TESTS    = test_main test_pet test_history test_metrics
+TOOLS    = build/probe build/storagebench build/histdump
 
 ASAN_LIB_OBJ = $(LIB_SRC:%.c=build/asan/%.o)
 
@@ -30,7 +32,7 @@ SOAK_S        ?= 3600
 SOAK_WARMUP_S ?= 60
 SOAK_CONF     ?= enkakumon.conf
 
-.PHONY: all test asan memcheck soakcheck install clean
+.PHONY: all test asan memcheck soakcheck tools install clean
 .SECONDARY:
 
 all: enkakumond
@@ -51,6 +53,18 @@ build/test_%: build/test/test_%.o $(LIB_OBJ)
 
 build/asan/test_%: build/asan/test/test_%.o $(ASAN_LIB_OBJ)
 	$(CC) $(ASAN) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+tools: $(TOOLS)
+	@chmod +x tools/*.sh
+
+build/probe: build/tools/probe.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
+
+build/storagebench: build/tools/storagebench.o $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+build/histdump: build/tools/histdump.o $(LIB_OBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test: $(TESTS:%=build/%)
 	@for t in $^; do echo "== $$t"; ./$$t || exit 1; done
