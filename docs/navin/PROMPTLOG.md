@@ -143,6 +143,26 @@ Outcome / what I'd do differently:
 - My judgment: On October 27, I stuck to Gideon’s spec because changing his design based on an AI's unverified memory didn't feel right, especially since he had the Pi and I couldn't test the register address myself. I went with the written plan, and the agent noted in his test instructions that the step count might stay at zero. Looking back, that was a reasonable call given the info I had, but still not ideal—I essentially passed along code we suspected wouldn't work. What I should have done was just pull up the LSM6DSOX datasheet right then to settle it, rather than treating it as a dilemma between Gideon's document and the AI.
 - Outcome / what I'd do differently: The step counter works now after Gideon patched the register in commit 9d1f29e. Next time, I won't let an unverified question mark pass downstream—I'll consult the datasheet or check with my partner before committing.
 
+### Episode 5: Pedometer Registers
+- Date: today (Dec 4, 2026), this transcript; the commits reviewed are 9d1f29e and 4b5d479.
+
+- What I questioned: 
+   - 1. Pedometer fix (9d1f29e): how did you verify it? The unit tests can't check register addresses, so I'm guessing you tested it on the Pi. Did you see steps count up when you walked around with it? If you still have the ./enkakumond --print output (or can grab a few lines), could you send it?
+   - 2. Pedometer fix: does the step reset clear itself? In lsm_init you set PEDO_RST_STEP (bit 7 of EMB_FUNC_SRC) to zero the count, but nothing ever clears that bit again. Did you check that the count still goes up afterwards and doesn't stay stuck at 0? Or does the datasheet say the bit clears itself?
+   - 3. UI warm-up text (4b5d479): is the 60 s timer measured from the right moment? It starts when the UI connects, but the SGP40's 45 s blackout starts when the daemon starts. So if the UI restarts while the daemon has been running for hours and the SGP40 is actually broken, the screen would say "warming up" for a minute when it should say "sensor offline". Is that worth fixing, or is it fine since it's only a minute? (Also, why 60 instead of 45? Just a margin?)
+
+- His answers:
+   - Pedometer testing on the Pi worked fine, the step counter incremented as intended (but I don't have any print output saved)
+   - The step reset clears itself fine, but I have not checked whether the count still goes up afterwards. This may require a fix.
+   - I think this is fine since it's only a minute, and also since the SGP40 sensor has proven reliable on long runs of the device so far. The 60-45 difference is a margin, but ultimately an unimportant one.
+   
+- What changed:
+   - Q3: nothing, deliberately (accepted).
+   - Q1/Q2: a follow-up question, plus a Pi re-test planned
+
+
+
+
 ### Candidates (facts only — not yet annotated)
 
 2. **Oct 27 — Lab build failure.** `make` failed with
