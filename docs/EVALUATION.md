@@ -22,7 +22,7 @@ Run the steps in this order. The soak goes last, because the other experiments s
 
 | # | Step | Takes | Service state |
 | --- | --- | --- | --- |
-| 1 | Fault injection (§4) | ~10 min (+5 min with `--manual`) | **stopped** |
+| 1 | Fault injection (§4) | ~10 min | **stopped** |
 | 2 | Latency, idle vs loaded (§1) | ~22 min | running |
 | 3 | Mechanism D: write policies and crash rounds (§5) | ~5 min | either |
 | 4 | Mechanism D: real power cuts (§5) | ~5 min per cut | either |
@@ -167,9 +167,11 @@ tools/collect.sh
 
 ```
 sudo systemctl stop enkakumon        # the test daemon needs the microphone
-tools/faultinject.sh                 # add --manual for the unplug-the-cable cases
+tools/faultinject.sh
 sudo systemctl start enkakumon
 ```
+
+Leave out `--manual`. It adds two cases, M1 and M2, that have you pull and reconnect the sensor cable and the microphone wiring while the Pi is on. On the bare board this once took the SD card offline (I/O errors until a power cycle; a supply dip is suspected). The report lists both cases under "Not injected" with that reason.
 
 **Result:** `logs/faults/<time>/report.md`, with each case's full log in `cases/<ID>.log`.
 
@@ -186,7 +188,7 @@ sudo systemctl start enkakumon
 - **A6** (crash, then restart detects it);
 - **A12** (a stuck client is dropped without delaying anyone else);
 - **A16** (a torn record is skipped);
-- **M1** (a sensor unplugged and recovered).
+- **A11** (a wedged daemon is caught by the heartbeat, even though its process still exists).
 
 For each, say what you injected, what the system did, and point at the log line. If a case FAILs, don't hide it. Say what was expected, what happened instead, and whether it is a bug or a wrong expectation. Then list it under limitations.
 
@@ -298,6 +300,7 @@ State these plainly. They come from the design's constraints (DESIGN §5) and fr
 - **Coarse soak sampling.** CPU and RSS are sampled every 5 s. Short spikes between samples are not seen.
 - **Logs can lose their tail.** `cycles.csv` is flushed once a minute and the system journal every 5 min. A power cut can lose that much of the *logs*, which is why unclean shutdowns are detected from `pet.state` instead.
 - **Faults not injected:** SCD40 checksum errors, a hung I2C bus, microphone overruns, SD card corruption, and every UI-side fault (listed in each fault report with the reason).
+- **Hot-plugging is unsafe, so mid-run recovery is untested.** Pulling and reconnecting the sensor cable while the Pi was on took the SD card offline until a power cycle (a supply dip is suspected). The unplug cases (M1, M2) were therefore not run. A8 and A9 show that the daemon keeps running when the I2C bus or the microphone is missing at startup. They do not show that it picks a sensor up again after losing it mid-run.
 - **The power-cut writer is a test program.** It uses the daemon's exact record format and save code, but it is not the running daemon itself.
 
 **How to discuss it.** For each limitation, say what it would take to remove it: a battery and fuel gauge, an industrial SD card, an RTC module, a calibrated reference meter, or an external timing capture. Naming the fix shows you understand the gap rather than hiding it.

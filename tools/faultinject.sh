@@ -350,6 +350,10 @@ fi
     echo "- **N3 ALSA xrun:** \`snd_pcm_recover\` restarts capture inside the thread without a log line; M2 covers the unrecoverable path."
     echo "- **N4 UI rows:** the UI is Python and holds no graded mechanism."
     echo "- **N5 Storage corruption:** destructive to the SD card; A15, A17 and A18 cover failed and unusable storage."
+    if [ $MANUAL = 0 ]; then
+        echo "- **M1 I2C cable pulled and reconnected (run with \`--manual\`):** not run. On the bare board, hot-plugging the STEMMA QT cable took the SD card offline (I/O errors on every read until a power cycle; a supply dip is suspected). A8 covers a missing I2C bus at startup; recovery from a mid-run loss is untested."
+        echo "- **M2 Mic wiring pulled and reconnected (run with \`--manual\`):** not run, for the same hot-plugging risk. A9 covers a missing mic at startup; recovery from a mid-run loss is untested."
+    fi
 } >> "$REPORT"
 pass=$(grep -c '| \*\*PASS\*\* |' "$REPORT"); total=$(grep -c '| \*\*[A-Z]*\*\* |' "$REPORT")
 sed -i "3i **Result: $pass of $total cases passed.**\n" "$REPORT"
