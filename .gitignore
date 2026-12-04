@@ -16,3 +16,6 @@ __pycache__/
 # Submission files
 /transcripts
 *.MOV
+
+# Evaluation scratch space (tools/exp_d.sh)
+/logs/mechD/work/

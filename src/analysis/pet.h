@@ -18,13 +18,14 @@
  * Settings (the UI's settings page): events on/off, event_min, and
  * screen_sleep, which only the UI uses; they survive hatching.
  *
- * Persistence: "health=N", then "events=", "event_min=" and "screen_sleep="
- * lines (optional, for older files) in PET_PATH, written to a temp file, fsynced and
- * renamed, so a power cut leaves the old file or the new one, never a mix.
+ * Persistence: "health=N", then "events=", "event_min=", "screen_sleep=" and
+ * "clean_exit=" lines (optional, for older files) in PET_PATH, written to a temp
+ * file, fsynced and renamed, so a power cut leaves the old file or the new one,
+ * never a mix. pet_load logs a clean_exit=0 file as an unclean exit.
  *
  * Acceptance tests (test/test_pet.c): update rule and averaging, null
  * skipping, clamping, states, sleep and wake, death and hatching, each task's
- * success and timeout, settings (off, interval, kept on hatch), save/load round-trip and corrupt files.
+ * success and timeout, settings (off, interval, kept on hatch), save/load round-trip and corrupt files, clean_exit.
  */
 #ifndef ENKAKUMON_PET_H
 #define ENKAKUMON_PET_H
@@ -87,8 +88,8 @@ enum pet_state pet_state(const struct pet *p);
 const char *pet_state_name(enum pet_state s);
 const char *pet_task_name(enum pet_task t); /* NULL for TASK_NONE */
 
-/* Returns 0, or -1 after logging (the previous file is left intact). */
-int pet_save(const struct pet *p, const char *path);
+/* Returns 0, or -1 after logging with the previous file left intact. */
+int pet_save(const struct pet *p, const char *path, bool clean);
 
 /* Returns 0 if loaded; otherwise logs why, keeps the defaults, returns -1. */
 int pet_load(struct pet *p, const char *path);
