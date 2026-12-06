@@ -17,9 +17,9 @@
  * seconds at >= PET_MUSIC_DB.
  *
  * Settings (the UI's settings page): events on/off, event_min, and
- * screen_sleep, which only the UI uses; they survive hatching.
+ * screen_sleep and voice, which only the UI uses; they survive hatching.
  *
- * Persistence: "health=N", then "events=", "event_min=", "screen_sleep=" and
+ * Persistence: "health=N", then "events=", "event_min=", "screen_sleep=", "voice=" and
  * "clean_exit=" lines (optional, for older files) in PET_PATH, written to a temp
  * file, fsynced and renamed, so a power cut leaves the old file or the new one,
  * never a mix. pet_load logs a clean_exit=0 file as an unclean exit.
@@ -53,6 +53,7 @@ struct pet_settings {
     bool events;       /* surprises happen */
     int event_min;     /* 1..PET_EVENT_MIN_MAX */
     bool screen_sleep; /* the UI turns the screen off when still */
+    bool voice;        /* the UI speaks surprise dialogue */
 };
 
 struct pet {

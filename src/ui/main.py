@@ -16,8 +16,10 @@ settings and echoes them in every line. Any health change pops up for POPUP_S.
 
 Surprises: when one starts, a random line is picked from its block of
 assets/dialogue.txt (music, color, walk, then talk while the status icon is
-green, else talk while unwell) and kept until it ends. The pet alternates
-with its speaking frame every SPEAK_S while it lasts.
+green, else talk while unwell) and kept until it ends. If the voice setting
+is on, espeak-ng speaks it (SPEECH_* keys); while it speaks, the pet
+alternates with its speaking frame every SPEAK_S. Speech stops when the
+surprise ends or voice is turned off.
 
 Screen sleep (if the screen_sleep setting is on): after SCREEN_SLEEP_S
 without motion (SCREEN_MOTION_MIN, m/s^2 beyond 1 g) or a tap, the panel is turned
@@ -28,7 +30,8 @@ Acceptance tests (on the Pi):
   the Pet side shows on start; buttons respond in under 1 s; the CO2 graph
   fills over time; the 1 h to 48 h periods show stored history, with a
   dashed grey line where the device was off; the settings button opens settings and each row
-  changes within 1 s and survives a reboot; with screen sleep on, 5 min of
+  changes within 1 s and survives a reboot; with voice on, a surprise is
+  spoken through the speaker and the pet animates only while it speaks; with screen sleep on, 5 min of
   stillness turns the screen off and a shake or tap wakes it; restarting the daemon shows
   "daemon offline", then recovers with the outage drawn as a gap; SIGTERM
   blanks the screen and exits 0 (1 = config error, 2 = display init failed).
@@ -41,6 +44,7 @@ import re
 import select
 import signal
 import socket
+import subprocess
 import sys
 import time
 
@@ -76,6 +80,53 @@ def log(msg):
 
 def number(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+class Voice:
+    """One espeak-ng process at a time, in the background; failures are logged once."""
+
+    def __init__(self, conf):
+        self._args = ["espeak-ng", "-v", str(conf.get("SPEECH_VOICE", "en+robosoft")),
+                      "-p", str(conf.get("SPEECH_PITCH", 30)),
+                      "-s", str(conf.get("SPEECH_RATE", 140))]
+        device = str(conf.get("SPEECH_DEVICE", "default"))
+        if device != "default":
+            self._args += ["-d", device]
+        self._proc = None
+        self._logged = False
+
+    def _fail(self, msg):
+        if not self._logged:
+            log(f"voice: {msg}")
+            self._logged = True
+
+    def say(self, text):
+        self.stop()
+        try:
+            self._proc = subprocess.Popen(self._args, stdin=subprocess.PIPE,
+                                          stdout=subprocess.DEVNULL)
+            self._proc.stdin.write(text.encode())
+            self._proc.stdin.close()
+        except OSError as e:
+            self._fail(e)
+
+    def speaking(self):
+        if self._proc is None or self._proc.poll() is None:
+            return self._proc is not None
+        if self._proc.returncode > 0:
+            self._fail(f"espeak-ng exited {self._proc.returncode}")
+        self._proc = None
+        return False
+
+    def stop(self):
+        if self._proc is not None and self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(1)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait()
+        self._proc = None
 
 
 class DaemonClient:
@@ -176,6 +227,8 @@ def setting_tap(row, latest):
                                       if m in EVENT_MINS else -1]
     if row == 2:
         return "screen_sleep", latest.get("screen_sleep") is False
+    if row == 3:
+        return "voice", latest.get("voice") is False
     return None
 
 
@@ -216,6 +269,7 @@ def main(argv):
     screen_on, still_since = True, time.monotonic()
     dialogue = load_dialogue(DIALOGUE_PATH)
     event, line, event_at, shown_speaking = None, None, 0.0, False
+    voice = Voice(conf)
 
     while not stop:
         if client.sock is None and time.monotonic() >= next_connect and not client.connect():
@@ -273,12 +327,17 @@ def main(argv):
                 if data.get("task") != event:
                     event, event_at = data.get("task"), now
                     line = pick_line(dialogue, event, pet_status(data, conf))
+                    voice.stop()
+                    if event is not None and data.get("voice") is not False:
+                        voice.say(ui.event_text(event, line))
                 redraw = True
 
         now = time.monotonic()
         if popup and now >= popup_until:
             popup, redraw = 0, True
-        speaking = event is not None and int((now - event_at) / SPEAK_S) % 2 == 0
+        if latest.get("voice") is False:
+            voice.stop()
+        speaking = voice.speaking() and int((now - event_at) / SPEAK_S) % 2 == 0
         if side == "pet" and speaking != shown_speaking:
             redraw = True
 
@@ -333,7 +392,7 @@ def main(argv):
             shown_speaking = speaking
         elif side == "settings":
             img = ui.render_settings(latest.get("events"), number(latest.get("event_min")),
-                                     latest.get("screen_sleep"))
+                                     latest.get("screen_sleep"), latest.get("voice"))
         elif screen == OTHER:
             rgb = tuple(number(latest.get(k)) for k in ("red", "green", "blue"))
             img = ui.render_other(rgb, number(latest.get("proximity")),
@@ -354,6 +413,7 @@ def main(argv):
             ui.draw_popup(img, popup)
         disp.show(img)
 
+    voice.stop()
     client.close()
     disp.blank()
     return 0

@@ -32,7 +32,8 @@ void pet_init(struct pet *p, const struct conf *c)
 {
     memset(p, 0, sizeof(*p));
     p->conf = c;
-    p->set = (struct pet_settings){ .events = true, .event_min = PET_EVENT_MIN, .screen_sleep = true };
+    p->set = (struct pet_settings){ .events = true, .event_min = PET_EVENT_MIN, .screen_sleep = true,
+                                    .voice = true };
     p->health = PET_HEALTH_START;
     p->last_steps = NAN;
     schedule_next(p);
@@ -224,8 +225,9 @@ int pet_save(const struct pet *p, const char *path, bool clean)
     const char *step = "path";
 
     int len = snprintf(buf, sizeof(buf),
-                       "health=%d\nevents=%d\nevent_min=%d\nscreen_sleep=%d\nclean_exit=%d\n",
-                       p->health, p->set.events, p->set.event_min, p->set.screen_sleep, clean);
+                       "health=%d\nevents=%d\nevent_min=%d\nscreen_sleep=%d\nvoice=%d\nclean_exit=%d\n",
+                       p->health, p->set.events, p->set.event_min, p->set.screen_sleep,
+                       p->set.voice, clean);
     int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     if (n < 0 || (size_t)n >= sizeof(tmp)) {
         errno = ENAMETOOLONG;
@@ -305,6 +307,8 @@ int pet_load(struct pet *p, const char *path)
             s.event_min = (int)v;
         else if (parse_line(line, "screen_sleep", 0, 1, &v))
             s.screen_sleep = v;
+        else if (parse_line(line, "voice", 0, 1, &v))
+            s.voice = v;
         else if (parse_line(line, "clean_exit", 0, 1, &v))
             clean = (int)v;
         else

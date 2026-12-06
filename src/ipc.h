@@ -4,7 +4,7 @@
  * Sends never block: a client whose send would block, or is short, is dropped.
  * Clients may send "tap\n", "history <minutes>\n" (answered to that client
  * alone with one history line, see history.h), or a setting:
- * "set events 0|1\n", "set event_min 1..60\n", "set screen_sleep 0|1\n".
+ * "set events 0|1\n", "set event_min 1..60\n", "set screen_sleep 0|1\n", "set voice 0|1\n".
  * Anything else is ignored.
  * Connections beyond MAX_CLIENTS are accepted and closed at once.
  *
@@ -37,7 +37,7 @@ struct ipc_client {
 
 /* Settings asked for by "set" lines since the daemon last took them; -1 = none. */
 struct ipc_settings {
-    int events, event_min, screen_sleep;
+    int events, event_min, screen_sleep, voice;
 };
 
 struct ipc {
@@ -74,6 +74,7 @@ struct pet_status {
     bool events;
     int event_min;
     bool screen_sleep;
+    bool voice;
 };
 
 /* Formats the contract line, newline included. Returns its length, or -1. */

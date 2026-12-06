@@ -66,6 +66,7 @@ static void test_defaults(void)
     CHECK(pet_state(&p) == PET_IDLE);
     CHECK(p.task == TASK_NONE);
     CHECK(p.task_s >= 600 && p.task_s <= 1200); /* 10-20 min by default */
+    CHECK(p.set.voice);
     CHECK(strcmp(pet_state_name(PET_UNHEALTHY), "unhealthy") == 0);
     CHECK(strcmp(pet_state_name(PET_DEAD), "dead") == 0);
     CHECK(pet_task_name(TASK_NONE) == NULL);
@@ -310,10 +311,12 @@ static void test_settings(void)
 
     /* hatching keeps the settings */
     p = fresh(0);
-    s = (struct pet_settings){ .events = false, .event_min = 1, .screen_sleep = false };
+    s = (struct pet_settings){ .events = false, .event_min = 1, .screen_sleep = false,
+                               .voice = false };
     pet_configure(&p, &s);
     pet_tap(&p);
-    CHECK(p.health == 100 && !p.set.events && p.set.event_min == 1 && !p.set.screen_sleep);
+    CHECK(p.health == 100 && !p.set.events && p.set.event_min == 1 && !p.set.screen_sleep &&
+          !p.set.voice);
 }
 
 static void write_file(const char *path, const char *text)
@@ -361,11 +364,12 @@ static void test_save_load(void)
 
     /* settings are saved too */
     p = fresh(42);
-    p.set = (struct pet_settings){ .events = false, .event_min = 5, .screen_sleep = false };
+    p.set = (struct pet_settings){ .events = false, .event_min = 5, .screen_sleep = false,
+                                   .voice = false };
     q = fresh(100);
     CHECK(pet_save(&p, path, false) == 0);
     CHECK(pet_load(&q, path) == 0 && q.health == 42 && !q.set.events && q.set.event_min == 5 &&
-          !q.set.screen_sleep);
+          !q.set.screen_sleep && !q.set.voice);
 
     p = fresh(42);
     q = fresh(100);
@@ -378,12 +382,12 @@ static void test_save_load(void)
     write_file(path, "health=33\n");
     q = fresh(100);
     CHECK(pet_load(&q, path) == 0 && q.health == 33 && q.set.events && q.set.event_min == 10 &&
-          q.set.screen_sleep);
+          q.set.screen_sleep && q.set.voice);
 
     fprintf(stderr, "--- expected pet errors follow ---\n");
     const char *bad[] = { "health=abc\n", "health=101\n", "health=-1\n", "junk\n", "", "health=5x\n",
                           "health=5\nevents=2\n", "health=5\nevent_min=0\n",
-                          "health=5\nevent_min=61\n", "health=5\nscreen_sleep=x\n", "health=5\nclean_exit=2\n",
+                          "health=5\nevent_min=61\n", "health=5\nscreen_sleep=x\n", "health=5\nvoice=2\n", "health=5\nclean_exit=2\n",
                           "events=0\nhealth=5\n", "health=5\nfoo=1\n" };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         write_file(path, bad[i]);

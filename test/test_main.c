@@ -213,24 +213,26 @@ static void test_json(void)
         .proximity = 3, .motion = 0.04, .steps = 120, .db = 41.3,
     };
     struct pet_status ps = { .health = 80, .state = "idle", .task = "walk",
-                             .events = true, .event_min = 10, .screen_sleep = false };
+                             .events = true, .event_min = 10, .screen_sleep = false,
+                             .voice = true };
     const char *want = "{\"t\":1700000000,\"co2\":612,\"temp_c\":22.4,\"rh\":41.0,\"voc\":98,"
                        "\"light\":530,\"red\":200,\"green\":150,\"blue\":90,"
                        "\"proximity\":3,\"motion\":0.04,\"steps\":120,\"db\":41.3,"
                        "\"health\":80,\"state\":\"idle\",\"task\":\"walk\","
-                       "\"events\":true,\"event_min\":10,\"screen_sleep\":false}\n";
+                       "\"events\":true,\"event_min\":10,\"screen_sleep\":false,\"voice\":true}\n";
     int n = ipc_format_json(buf, sizeof(buf), 1700000000, &r, &ps);
     CHECK(n == (int)strlen(want));
     CHECK(strcmp(buf, want) == 0);
 
     readings_clear(&r);
     ps = (struct pet_status){ .health = 0, .state = "dead", .task = NULL,
-                              .events = false, .event_min = 1, .screen_sleep = true };
+                              .events = false, .event_min = 1, .screen_sleep = true,
+                              .voice = false };
     const char *nulls = "{\"t\":5,\"co2\":null,\"temp_c\":null,\"rh\":null,\"voc\":null,"
                         "\"light\":null,\"red\":null,\"green\":null,\"blue\":null,"
                         "\"proximity\":null,\"motion\":null,\"steps\":null,\"db\":null,"
                         "\"health\":0,\"state\":\"dead\",\"task\":null,"
-                        "\"events\":false,\"event_min\":1,\"screen_sleep\":true}\n";
+                        "\"events\":false,\"event_min\":1,\"screen_sleep\":true,\"voice\":false}\n";
     n = ipc_format_json(buf, sizeof(buf), 5, &r, &ps);
     CHECK(n == (int)strlen(nulls));
     CHECK(strcmp(buf, nulls) == 0);
@@ -298,15 +300,19 @@ static void test_ipc(void)
     CHECK(p.clients[0].history_req == 0 && p.taps == 4);
 
     /* settings: valid "set" lines are recorded, the last one wins; bad ones are ignored */
-    CHECK(p.set.events == -1 && p.set.event_min == -1 && p.set.screen_sleep == -1);
-    send_all(sv[1], "set events 0\nset event_min 5\nset event_min 1\nset screen_sleep 1\n");
+    CHECK(p.set.events == -1 && p.set.event_min == -1 && p.set.screen_sleep == -1 &&
+          p.set.voice == -1);
+    send_all(sv[1], "set events 0\nset event_min 5\nset event_min 1\nset screen_sleep 1\n"
+                    "set voice 0\n");
     ipc_client_input(&p, 0);
-    CHECK(p.set.events == 0 && p.set.event_min == 1 && p.set.screen_sleep == 1);
+    CHECK(p.set.events == 0 && p.set.event_min == 1 && p.set.screen_sleep == 1 &&
+          p.set.voice == 0);
     ipc_settings_clear(&p);
     send_all(sv[1], "set events 2\nset event_min 0\nset event_min 61\nset screen_sleep x\n"
-                    "set foo 1\nset events\n");
+                    "set foo 1\nset events\nset voice 2\n");
     ipc_client_input(&p, 0);
-    CHECK(p.set.events == -1 && p.set.event_min == -1 && p.set.screen_sleep == -1 && p.taps == 4);
+    CHECK(p.set.events == -1 && p.set.event_min == -1 && p.set.screen_sleep == -1 &&
+          p.set.voice == -1 && p.taps == 4);
 
     ipc_send(&p, 0, "y\n", 2);
     CHECK(read(sv[1], buf, sizeof(buf)) == 2 && memcmp(buf, "y\n", 2) == 0);

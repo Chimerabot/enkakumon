@@ -29,7 +29,7 @@ test/      C unit tests run by make test / asan / memcheck (test_main.c, test_pe
 **Environment:**
 
 - Raspberry Pi OS Lite 64-bit, headless. Reach it with `ssh enkakumon@enkakumon.local` on the same network. I2C, SPI and audio overlays enabled. Already set up.
-- Add: `sudo apt install build-essential libasound2-dev valgrind socat git`.
+- Add: `sudo apt install build-essential libasound2-dev valgrind socat git espeak-ng`.
 - Python venv at `~/enkakumon-env` with `adafruit-blinka`, `adafruit-circuitpython-tsc2007` and `adafruit-circuitpython-rgb-display`, plus system Pillow (the UI's only dependencies; `enkakumon-ui.service` runs this venv's python).
 - Repo: a clone of the GitHub repo at `~/enkakumon/`. Code may be written elsewhere, but it is built, run and validated only on the Pi: `git pull && make`. `sudo make install` (once) installs and enables `enkakumon.service` and `enkakumon-ui.service`, which start the daemon and the UI at every boot. For testing, run `./enkakumond --print [conf]` or `python src/ui/main.py` by hand.
 

@@ -12,8 +12,10 @@ Acceptance tests (on the Pi):
   below 50), a status icon at the top left (good, warn or bad readings), a
   settings icon at the top right and, during a surprise, the event icon in
   place of the status icon, its dialogue (up to three lines, ending in a
-  swatch for color tasks) and the speaking frame every other half-second. Settings: the open settings icon; rows for events (on/off),
-  interval (1m/5m/10m) and screen sleep (on/off); "on" is filled black.
+  swatch for color tasks) and, while it is spoken, the speaking frame every
+  other half-second. Settings: the open settings icon; rows for events
+  (on/off), interval (1m/5m/10m), screen sleep (on/off) and voice (on/off);
+  "on" is filled black.
   Data: the metric's name in its color (tap for the next screen) and the time
   period (tap for the next period) at the top; the current value (orange
   above warn, red above 1.5x warn); a line graph with a dashed orange warn
@@ -120,6 +122,11 @@ def _star(img, on):
     _icon(img, ICON_SETTINGS_OPEN if on else ICON_SETTINGS, WIDTH - ICON_PAD - ICON_SIZE)
 
 
+def event_text(task, line):
+    """What the pet says for a surprise: its dialogue line, else a built-in prompt."""
+    return line or ("show me" if task in TASK_COLORS else TASK_TEXT.get(task, ""))
+
+
 def _prompt(d, text, swatch=None):
     """Centered, word-wrapped to MAX_LINES; the first line fits between the
     icons. swatch: a color drawn as a 16x16 square after the last word."""
@@ -176,8 +183,7 @@ def render_pet(health, state, task, status=None, line=None, speaking=False):
     if state == "dead":
         _prompt(d, "tap to reincarnate")
     elif task is not None:
-        text = line or ("show me" if task in TASK_COLORS else TASK_TEXT.get(task, ""))
-        _prompt(d, text, TASK_COLORS.get(task))
+        _prompt(d, event_text(task, line), TASK_COLORS.get(task))
     frame = _frame(SPEAK_FRAMES[state] if speaking and state in SPEAK_FRAMES else STATE_FRAMES[state])
     img.paste(frame, ((WIDTH - frame.width) // 2, SPRITE_Y), frame)
 
@@ -274,8 +280,8 @@ def render_other(rgb, proximity, steps, light):
     return img
 
 
-def render_settings(events, event_min, screen_sleep):
-    """Pet side: one row per setting (events, interval, screen sleep); a tap
+def render_settings(events, event_min, screen_sleep, voice):
+    """Pet side: one row per setting (events, interval, screen sleep, voice); a tap
     on a row changes it. None = unknown."""
     img, d = _canvas()
     d.text((8, 8), "settings", font=_font(), fill=BLACK)
@@ -287,7 +293,8 @@ def render_settings(events, event_min, screen_sleep):
 
     rows = (("events", onoff(events), events is True),
             ("interval", "--" if event_min is None else f"{event_min}m", False),
-            ("screen sleep", onoff(screen_sleep), screen_sleep is True))
+            ("screen sleep", onoff(screen_sleep), screen_sleep is True),
+            ("voice", onoff(voice), voice is True))
     for i, (label, value, on) in enumerate(rows):
         y = TOP_H + i * ROW_H
         d.text((8, y + 24), label, font=_font(), fill=GREY if i == 1 and events is False else BLACK)
