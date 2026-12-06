@@ -10,7 +10,7 @@
 #include <unistd.h>
 
 static const char *const state_names[] = { "idle", "sleeping", "unhealthy", "dead" };
-static const char *const task_names[] = { NULL, "red", "green", "blue", "walk", "music" };
+static const char *const task_names[] = { NULL, "red", "green", "blue", "walk", "music", "talk" };
 
 static void reset_window(struct pet *p)
 {
@@ -41,7 +41,7 @@ void pet_init(struct pet *p, const struct conf *c)
 void pet_start_task(struct pet *p, enum pet_task t)
 {
     p->task = t;
-    p->task_s = PET_TASK_S;
+    p->task_s = t == TASK_TALK ? PET_TALK_S : PET_TASK_S;
     p->progress = 0.0;
 }
 
@@ -69,6 +69,8 @@ static bool task_done(struct pet *p, const struct readings *r, double dt, double
         if (!isnan(r->db) && r->db >= p->conf->pet_music_db)
             p->progress += dt;
         return p->progress >= p->conf->pet_music_s;
+    case TASK_TALK:
+        return false;
     default:
         return color_shown(p, r);
     }
@@ -124,15 +126,16 @@ void pet_update(struct pet *p, const struct readings *r, double dt)
 
     if (p->task == TASK_NONE) {
         if (p->set.events && (p->task_s -= dt) <= 0) {
-            long k = random() % 3;
+            long k = random() % 4;
             pet_start_task(p, k == 0 ? (enum pet_task)(TASK_RED + random() % 3)
-                              : k == 1 ? TASK_WALK : TASK_MUSIC);
+                              : k == 1 ? TASK_WALK : k == 2 ? TASK_MUSIC : TASK_TALK);
         }
     } else if (task_done(p, r, dt, new_steps)) {
         p->health += PET_TASK_REWARD;
         schedule_next(p);
     } else if ((p->task_s -= dt) <= 0) {
-        p->health -= PET_TASK_REWARD;
+        if (p->task != TASK_TALK)
+            p->health -= PET_TASK_REWARD;
         schedule_next(p);
     }
 

@@ -187,7 +187,7 @@ static void test_tasks(void)
     pet_init(&p, &conf);
     p.task_s = 1;
     run(&p, &r, 1);
-    CHECK(p.task != TASK_NONE && p.task_s == PET_TASK_S);
+    CHECK(p.task != TASK_NONE && p.task_s == (p.task == TASK_TALK ? PET_TALK_S : PET_TASK_S));
 
     /* walk: 10 new steps; a count that goes backwards adds nothing */
     p = fresh(50);
@@ -259,6 +259,16 @@ static void test_tasks(void)
     pet_start_task(&p, TASK_RED);
     run(&p, &r, 30); /* no color data: not shown */
     CHECK(p.health == 35);
+
+    /* talk: lasts PET_TALK_S and ends with no health change */
+    r = clean();
+    p = fresh(50);
+    pet_start_task(&p, TASK_TALK);
+    CHECK(strcmp(pet_task_name(TASK_TALK), "talk") == 0);
+    run(&p, &r, 9);
+    CHECK(p.task == TASK_TALK);
+    run(&p, &r, 1);
+    CHECK(p.task == TASK_NONE && p.health == 50);
 }
 
 static void test_settings(void)

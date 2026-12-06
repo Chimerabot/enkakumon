@@ -14,6 +14,11 @@ pet if this one is dead), except on the settings button at the top right.
 A tap on a setting sends "set <name> <value>"; the daemon stores the
 settings and echoes them in every line. Any health change pops up for POPUP_S.
 
+Surprises: when one starts, a random line is picked from its block of
+assets/dialogue.txt (music, color, walk, then talk while the status icon is
+green, else talk while unwell) and kept until it ends. The pet alternates
+with its speaking frame every SPEAK_S while it lasts.
+
 Screen sleep (if the screen_sleep setting is on): after SCREEN_SLEEP_S
 without motion (SCREEN_MOTION_MIN, m/s^2 beyond 1 g) or a tap, the panel is turned
 off and nothing is drawn or asked for. Motion or a tap wakes it; that tap
@@ -30,6 +35,9 @@ Acceptance tests (on the Pi):
 """
 import collections
 import json
+import os
+import random
+import re
 import select
 import signal
 import socket
@@ -57,6 +65,9 @@ ASK_AGAIN_S = 5.0   # re-ask if a history request got no answer
 POPUP_S = 2.0
 SCREEN_SLEEP_S = 300.0
 EVENT_MINS = (1, 5, 10)  # the interval setting's choices
+SPEAK_S = 0.5
+DIALOGUE_PATH = os.path.join(ui.ASSETS, "dialogue.txt")
+DIALOGUE = {"music": 0, "red": 1, "green": 1, "blue": 1, "walk": 2, "talk": 3}  # talk: 4 if unwell
 
 
 def log(msg):
@@ -130,6 +141,31 @@ def pet_status(latest, conf):
     return max(levels) if levels else None
 
 
+def load_dialogue(path):
+    """The blocks of lines in path (blank-line separated), or None."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        log(f"dialogue: {e}")
+        return None
+    blocks = [[s.strip() for s in b.splitlines() if s.strip()]
+              for b in re.split(r"\n\s*\n", text.replace("\r", "").strip())]
+    want = max(DIALOGUE.values()) + 2
+    if len(blocks) != want:
+        log(f"dialogue: {path}: {len(blocks)} blocks, want {want}")
+        return None
+    return blocks
+
+
+def pick_line(dialogue, task, status):
+    """A random line for this surprise, or None to use the built-in prompt."""
+    if dialogue is None or task not in DIALOGUE:
+        return None
+    block = DIALOGUE[task] + (task == "talk" and status in (1, 2))
+    return random.choice(dialogue[block]).replace("#color", task)
+
+
 def setting_tap(row, latest):
     """The (JSON key, new value) for a tap on a settings row, or None."""
     if row == 0:
@@ -178,6 +214,8 @@ def main(argv):
     popup, popup_until = 0, 0.0
     motion_min = conf.get("SCREEN_MOTION_MIN", 0.5)
     screen_on, still_since = True, time.monotonic()
+    dialogue = load_dialogue(DIALOGUE_PATH)
+    event, line, event_at, shown_speaking = None, None, 0.0, False
 
     while not stop:
         if client.sock is None and time.monotonic() >= next_connect and not client.connect():
@@ -232,11 +270,17 @@ def main(argv):
                 if old is not None and new is not None and new != old:
                     popup, popup_until = new - old, now + POPUP_S
                 latest = data
+                if data.get("task") != event:
+                    event, event_at = data.get("task"), now
+                    line = pick_line(dialogue, event, pet_status(data, conf))
                 redraw = True
 
         now = time.monotonic()
         if popup and now >= popup_until:
             popup, redraw = 0, True
+        speaking = event is not None and int((now - event_at) / SPEAK_S) % 2 == 0
+        if side == "pet" and speaking != shown_speaking:
+            redraw = True
 
         tap = disp.get_tap()
         if tap is not None:
@@ -285,7 +329,8 @@ def main(argv):
             continue
         if side == "pet":
             img = ui.render_pet(number(latest.get("health")), latest.get("state"), latest.get("task"),
-                                pet_status(latest, conf))
+                                pet_status(latest, conf), line, speaking)
+            shown_speaking = speaking
         elif side == "settings":
             img = ui.render_settings(latest.get("events"), number(latest.get("event_min")),
                                      latest.get("screen_sleep"))

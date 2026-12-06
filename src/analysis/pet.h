@@ -10,8 +10,9 @@
  * and surprises. A dead pet stays dead until a tap hatches a new one.
  *
  * Surprises (if settings.events): every event_min to 2 x event_min minutes
- * awake (10-20 by default), a task runs for PET_TASK_S. Done in
- * time: +15; not: -15. Color: the asked channel is >= PET_COLOR_RATIO times
+ * awake (10-20 by default), one of color, walk, music or talk, equally
+ * likely. A task runs for PET_TASK_S. Done in time: +15; not: -15. Talk
+ * only shows dialogue for PET_TALK_S, with no health change. Color: the asked channel is >= PET_COLOR_RATIO times
  * each other channel. Walk: PET_WALK_STEPS new steps. Music: PET_MUSIC_S
  * seconds at >= PET_MUSIC_DB.
  *
@@ -25,7 +26,7 @@
  *
  * Acceptance tests (test/test_pet.c): update rule and averaging, null
  * skipping, clamping, states, sleep and wake, death and hatching, each task's
- * success and timeout, settings (off, interval, kept on hatch), save/load round-trip and corrupt files, clean_exit.
+ * success and timeout, talk's end without a health change, settings (off, interval, kept on hatch), save/load round-trip and corrupt files, clean_exit.
  */
 #ifndef ENKAKUMON_PET_H
 #define ENKAKUMON_PET_H
@@ -39,13 +40,13 @@
 #define PET_UNHEALTHY_AT 50  /* health at or below this is unhealthy */
 #define PET_UPDATE_S 300.0   /* health moves once per 5 min of awake time */
 #define PET_TASK_S 30.0      /* time to complete a surprise */
+#define PET_TALK_S 10.0      /* how long a talk surprise lasts */
 #define PET_TASK_REWARD 15
 #define PET_EVENT_MIN 10      /* default minutes between surprises (x1..x2) */
 #define PET_EVENT_MIN_MAX 60
 
-/* Same order as the frames in assets/enkakumon-sprite.png. */
 enum pet_state { PET_IDLE, PET_SLEEPING, PET_UNHEALTHY, PET_DEAD };
-enum pet_task { TASK_NONE, TASK_RED, TASK_GREEN, TASK_BLUE, TASK_WALK, TASK_MUSIC, TASK_COUNT };
+enum pet_task { TASK_NONE, TASK_RED, TASK_GREEN, TASK_BLUE, TASK_WALK, TASK_MUSIC, TASK_TALK, TASK_COUNT };
 enum { SIG_CO2, SIG_TEMP, SIG_VOC, SIG_DB, SIG_PROX, SIG_COUNT }; /* significant readings */
 
 struct pet_settings {
