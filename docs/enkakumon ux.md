@@ -24,7 +24,8 @@ Use the `assets/pirkkala.ttf` font for text. Use text minimally. Pirkkala is a p
 ## UX Architecture
 
 **Pet:**
-- Visuals: The pet's state will be conveyed via the pixel art sprites in `assets/enkakumon-sprite.png`. Each frame is 100x100 pixels. The first is the normal (idle) state; the second is the sleeping state; the third is the unhealthy state; and the last is the dead state. More may be added eventually, but for now, these static frames will visually convey the pet's state. The frame is drawn at 2x, black on white as drawn. Below it, a health bar shows `health`: black, or red at 50 and below.
+- Visuals: The pet's state will be conveyed via the pixel art sprites in `assets/enkakumon-sprite.png`. Each frame is 100x100 pixels. Frame 1 is the normal (idle) state; 3 the unhealthy state; 5 the sleeping state; and 6 the dead state. Frames 2 and 4 (speaking, normal and unwell) are not used yet. The frame is drawn at 2x, black on white as drawn. Below it, a health bar shows `health`: black, or red at 50 and below.
+- Icons: `assets/enkakumon-icons.png` holds 16x16 icons, drawn 4 px in from their corner. A status icon at the top left shows the worst current reading of CO2, temperature, VOC and noise: icon 3 if all are within their warn levels, 4 if any is above (orange on the Data screen), 5 if any is above 1.5x (red). Icons 1 and 2 are the settings button. Icon 6 is not used yet.
 - Health: The pet's health will be managed by an overarching `int` variable `health`, which ranges from 0-100 as a percentage health value. It defaults to `100` when the program first starts. The unhealthy state begins at `health = 50`, and dead at `0`. 
 - Health calculations: `health` should update once every five minutes, adding or subtracting `1` based on whether environmentally significant variables have improved or declined during that period. The significant variables and their deciding values (the `PET_*_MAX` keys in `enkakumon.conf`) are:
 
@@ -45,7 +46,7 @@ Use the `assets/pirkkala.ttf` font for text. Use text minimally. Pirkkala is a p
      - Microphone: The pet asks to hear music. If the microphone reads at least 60 dB SPL (`PET_MUSIC_DB`) for 5 seconds in total (`PET_MUSIC_S`) within 30 seconds, `health += 15`; if not `health -= 15`.
      - These surprises come at random intervals of one to two times the interval setting (10 minutes by default, so 10 to 20 minutes) of awake time, one at a time, with the three kinds equally likely.
 - All health changes should be accompanied by a brief popup in the upper left corner of the screen showing the value changed (red if negative, green if positive).
-- Settings: a button marked "*" at the top right of the Pet screen opens a settings page (the "*" is filled black while it is open; tap it or "pet" to close). Each row is one setting; a tap on the row changes it, and "on" is filled black:
+- Settings: the icon at the top right of the Pet screen opens a settings page (it shows icon 2 while open; tap it or "pet" to close). Each row is one setting; a tap on the row changes it, and "on" is filled black:
      - Events: on/off (default on). Off cancels a surprise in progress without a penalty, and no more come until it is on again.
      - Interval: 1m / 5m / 10m (default 10m), the base of the surprise interval above. A change reschedules the next surprise at once. Greyed while events are off.
      - Screen sleep: on/off (default on). When on, the screen turns off after five minutes without motion from the LSM6DSOX (more than `SCREEN_MOTION_MIN` m/s² beyond 1 g) or a tap, and nothing is drawn while it is off. Motion or a tap turns it back on; that tap does nothing else. The backlight is wired to power, so it stays lit; only the panel and the UI's drawing stop.

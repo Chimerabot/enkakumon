@@ -9,8 +9,9 @@ Run on its own to calibrate touch: python src/ui/display.py.
 Acceptance tests (on the Pi):
   Every screen has "pet" and "data" buttons at the bottom; the current one is
   filled black. Pet: the sprite frame for the state, a health bar (red at or
-  below 50), a "*" settings button at the top right and, during a surprise,
-  its prompt (a swatch for color tasks). Settings: rows for events (on/off),
+  below 50), a status icon at the top left (good, warn or bad readings), a
+  settings icon at the top right and, during a surprise, its prompt (a swatch
+  for color tasks). Settings: the open settings icon; rows for events (on/off),
   interval (1m/5m/10m) and screen sleep (on/off); "on" is filled black.
   Data: the metric's name in its color (tap for the next screen) and the time
   period (tap for the next period) at the top; the current value (orange
@@ -27,7 +28,7 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 WIDTH, HEIGHT = 240, 320
-TOP_H = 32       # Data: the screen and period buttons; Pet: the "*" button
+TOP_H = 32       # Data: the screen and period buttons; Pet: the settings button
 PERIOD_X = 176   # Data: taps right of this change the period
 STAR_X = 208     # Pet: taps right of this (in the top bar) open or close settings
 ROW_H = 64       # Settings: one row per setting, from TOP_H down
@@ -40,14 +41,18 @@ TASK_COLORS = {"red": (220, 0, 0), "green": (0, 170, 0), "blue": (0, 60, 220)}
 TASK_TEXT = {"walk": "take me for a walk!", "music": "play me some music!"}
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets")
-STATES = ("idle", "sleeping", "unhealthy", "dead")  # sprite frame order
-SPRITE_SIZE, SPRITE_SCALE = 100, 2
+STATE_FRAMES = {"idle": 0, "unhealthy": 2, "sleeping": 4, "dead": 5}
+SPRITE_SIZE, SPRITE_SCALE, SPRITE_COUNT = 100, 2, 6
+SPRITE_Y = 60  # leaves y 8-56 for three lines of text above the pet
+ICON_SIZE, ICON_PAD = 16, 4
+ICON_SETTINGS, ICON_SETTINGS_OPEN, ICON_STATUS = 0, 1, 2  # status: ICON_STATUS + 0..2
 
 GX0, GX1, GY0, GY1 = 44, 232, 104, 252  # graph area
 RELEASE_READS = 3  # consecutive unpressed reads (~150 ms) that end a press
 
 _fonts = {}
 _frames = []
+_icons = []
 
 
 def _font(size=16):
@@ -67,8 +72,16 @@ def _frame(state):
         _frames.extend(
             sheet.crop((i * SPRITE_SIZE, 0, (i + 1) * SPRITE_SIZE, SPRITE_SIZE))
             .resize((size, size), Image.NEAREST)
-            for i in range(len(STATES)))
-    return _frames[STATES.index(state)]
+            for i in range(SPRITE_COUNT))
+    return _frames[STATE_FRAMES[state]]
+
+
+def _icon(img, i, x):
+    if not _icons:
+        sheet = Image.open(os.path.join(ASSETS, "enkakumon-icons.png")).convert("RGBA")
+        _icons.extend(sheet.crop((j * ICON_SIZE, 0, (j + 1) * ICON_SIZE, ICON_SIZE))
+                      for j in range(sheet.width // ICON_SIZE))
+    img.paste(_icons[i], (x, ICON_PAD), _icons[i])
 
 
 def _canvas():
@@ -100,13 +113,8 @@ def _top(d, title, color, period=None):
     d.line([(0, TOP_H - 1), (WIDTH, TOP_H - 1)], fill=GREY)
 
 
-def _star(d, on):
-    """The settings button: filled black while settings are open."""
-    if on:
-        d.rectangle([STAR_X, 0, WIDTH - 1, TOP_H - 1], fill=BLACK)
-    cx, cy, fill = (STAR_X + WIDTH) // 2, TOP_H // 2, WHITE if on else BLACK
-    for dx, dy in ((0, 8), (7, 4), (7, -4)):  # drawn: Pirkkala's "*" is a dot
-        d.line([(cx - dx, cy - dy), (cx + dx, cy + dy)], fill=fill, width=2)
+def _star(img, on):
+    _icon(img, ICON_SETTINGS_OPEN if on else ICON_SETTINGS, WIDTH - ICON_PAD - ICON_SIZE)
 
 
 def draw_popup(img, delta):
@@ -119,20 +127,24 @@ def draw_popup(img, delta):
     return img
 
 
-def render_pet(health, state, task):
-    if state not in STATES or not isinstance(health, int):
+def render_pet(health, state, task, status=None):
+    """status: 0 all readings good, 1 one above warn, 2 one above 1.5x warn; None = no data."""
+    if state not in STATE_FRAMES or not isinstance(health, int):
         return render_message("no pet data")
     img, d = _canvas()
-    _star(d, False)
+    _star(img, False)
+    if status in (0, 1, 2):
+        _icon(img, ICON_STATUS + status, ICON_PAD)
+    x0 = ICON_PAD + ICON_SIZE
     if state == "dead":
-        _center(d, 8, "tap to hatch", x1=STAR_X)
+        _center(d, 8, "tap to hatch", x0=x0, x1=STAR_X)
     elif task in TASK_COLORS:
-        _center(d, 8, "show me", x1=STAR_X - 40)
+        _center(d, 8, "show me", x0=x0, x1=STAR_X - 40)
         d.rectangle([STAR_X - 32, 4, STAR_X - 8, 27], fill=TASK_COLORS[task])
     elif task in TASK_TEXT:
-        _center(d, 8, TASK_TEXT[task], x1=STAR_X)
+        _center(d, 8, TASK_TEXT[task], x0=x0, x1=STAR_X)
     frame = _frame(state)
-    img.paste(frame, ((WIDTH - frame.width) // 2, 36), frame)
+    img.paste(frame, ((WIDTH - frame.width) // 2, SPRITE_Y), frame)
 
     x0, x1, y0, y1 = 20, WIDTH - 20, 252, 268
     d.rectangle([x0, y0, x1, y1], outline=BLACK)
@@ -232,7 +244,7 @@ def render_settings(events, event_min, screen_sleep):
     on a row changes it. None = unknown."""
     img, d = _canvas()
     d.text((8, 8), "settings", font=_font(), fill=BLACK)
-    _star(d, True)
+    _star(img, True)
     d.line([(0, TOP_H - 1), (STAR_X, TOP_H - 1)], fill=GREY)
 
     def onoff(v):

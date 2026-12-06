@@ -10,7 +10,7 @@ Data, the top-left button cycles the screen (four metrics, then "other") and
 the top-right one the period. The 10-minute view is drawn from the live
 lines; longer periods are asked of the daemon ("history <minutes>") and
 refreshed each minute. On Pet, a tap is sent to the daemon (it hatches a new
-pet if this one is dead), except on the "*" button, which opens settings.
+pet if this one is dead), except on the settings button at the top right.
 A tap on a setting sends "set <name> <value>"; the daemon stores the
 settings and echoes them in every line. Any health change pops up for POPUP_S.
 
@@ -22,7 +22,7 @@ does nothing else.
 Acceptance tests (on the Pi):
   the Pet side shows on start; buttons respond in under 1 s; the CO2 graph
   fills over time; the 1 h to 48 h periods show stored history, with a
-  dashed grey line where the device was off; "*" opens settings and each row
+  dashed grey line where the device was off; the settings button opens settings and each row
   changes within 1 s and survives a reboot; with screen sleep on, 5 min of
   stillness turns the screen off and a shake or tap wakes it; restarting the daemon shows
   "daemon offline", then recovers with the outage drawn as a gap; SIGTERM
@@ -120,6 +120,14 @@ def recent_steps(counts):
                 total += c - last
             last = c
     return total
+
+
+def pet_status(latest, conf):
+    """Worst reading: 0 good, 1 above warn, 2 above 1.5x warn; None if none."""
+    levels = [2 if v > 1.5 * conf[warn_key] else 1 if v > conf[warn_key] else 0
+              for _, key, _, warn_key, _ in METRICS
+              if (v := number(latest.get(key))) is not None]
+    return max(levels) if levels else None
 
 
 def setting_tap(row, latest):
@@ -276,7 +284,8 @@ def main(argv):
         if not (redraw and connected):
             continue
         if side == "pet":
-            img = ui.render_pet(number(latest.get("health")), latest.get("state"), latest.get("task"))
+            img = ui.render_pet(number(latest.get("health")), latest.get("state"), latest.get("task"),
+                                pet_status(latest, conf))
         elif side == "settings":
             img = ui.render_settings(latest.get("events"), number(latest.get("event_min")),
                                      latest.get("screen_sleep"))
