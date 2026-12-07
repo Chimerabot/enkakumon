@@ -1,64 +1,104 @@
-# enkakumon V1 UX Guidelines
+# enkakumon UX/UI
 
-## Context and rules
+enkakumon is a digital pet whose health reflects the air and activity around it. This document covers the pet's rules and the Python touchscreen UI (`src/ui/`) that presents it. The daemon, which reads the sensors and computes the pet's state, is described in [`enkakumon daemon.md`](enkakumon%20daemon.md).
 
-You are implementing UX for the enkakumon digital pet project. Currently extant are all features from `enkakumon v1 code plan.md`. The primary goal is gamifying the basic features and setup already completed, into a digital pet which is affected in various aspects by data read from the various sensors connected to the device.
+## Constraints
 
-Architecture is the same as described in the above-mentioned file.
+- The Pi runs the whole system as soon as it is turned on, with no setup from another device. `sudo make install` enables `enkakumon.service` (daemon) and `enkakumon-ui.service` (UI), which start both at boot.
+- On battery, the device must last at least 48 hours with all sensors, the screen and the pet running. Keep constantly running code minimal and light.
+     - *Note:* The current version of the project has not been run on battery for 48 hours; in its current state it runs off USB power.
+- The last 48 hours of data are always stored (see [History in `enkakumon daemon.md`](enkakumon%20daemon.md#history)).
 
-All additions must be made under the following assumptions:
-- The Pi, as soon as it is turned on, will run the full digital pet system: sensor daemon, data storage, and gamified features. It should not require initialization from another device. The systemd units `enkakumon.service` (daemon) and `enkakumon-ui.service` (UI) start both at boot once they are installed with `make && sudo make install`.
-- The Pi will be running on battery power in its finished form. Its battery life, while running all sensors, the screen, and the digital pet system, should last at minimum 48 hours. Keep code essentially minimal and light, especially that which is running constantly.
-- The Pi should always store data from the past 48 hours, so it can be accessed and used when necessary.
+## Split between UI and daemon
 
-## UI Details
+- **Daemon (C):** health, pet state, which surprise runs and whether it succeeds, the settings and their storage, and history.
+- **UI (Python):** drawing, touch, choosing and speaking dialogue, screen sleep, and the live 10-minute graph buffer. No game logic lives in the UI.
 
-The UI for the enkakumon system will have two main sides: Pet and Data. Pet contains all the tamagotchi-like digital pet game elements; Data contains graphs showing sensor data from the past 48 hours, one metric per screen as it is now.
+## Running
 
-Two buttons at the bottom of the touchscreen ("Pet" and "Data") will allow users to switch between these modes at will. The current side's button is filled black. The Pet side shows when the UI starts.
+- `enkakumon-ui.service` runs `python src/ui/main.py enkakumon.conf` with the venv at `~/enkakumon-env`. It has `adafruit-blinka`, `adafruit-circuitpython-tsc2007` and `adafruit-circuitpython-rgb-display`, plus system Pillow. No other frameworks are used. Voice needs `espeak-ng` and `alsa-utils`.
+- `src/ui/conf.py` reads `enkakumon.conf` with the same rules as the daemon.
+- One loop with no threads. `select()` waits up to 50 ms for daemon lines, and touch is polled between waits.
+- Exit codes: SIGTERM or Ctrl-C blanks the screen and exits 0. A config error exits 1, and a display init failure exits 2.
 
-The color scheme should be black-on-white for both the pet and the data graphs, with colors where necessary to convey important information. Otherwise, monochrome should be preferred.
+## Hardware
 
-Use the `assets/pirkkala.ttf` font for text. Use text minimally. Pirkkala is a pixel font: render it only at 16, 32 or 48 px, where it stays crisp. It covers ASCII only, with no subscript or degree glyphs, so on-screen text must be ASCII (`display.py` already renders "CO₂" as "CO2").
+| Device | Connection | Notes |
+| --- | --- | --- |
+| ILI9341 display, 240×320 portrait | SPI CE0, D/C GPIO 25, RST GPIO 24, 24 MHz | Frames are drawn off-screen with Pillow and pushed in one call (no flicker). A full redraw takes about 0.2 s. The backlight is wired to power. |
+| TSC2007 touch | I2C 0x48 | Raw readings are mapped to pixels with the `TOUCH_*` keys. `python src/ui/display.py` is the calibration tool. A press gives one tap (about 150 ms of release ends it). |
+| Speaker (Adafruit STEMMA 3885) | PWM on GPIO 12 (`dtparam=audio=on`, `dtoverlay=audremap,pins_12_13`) | Speech is played with `espeak-ng --stdout \| aplay -D SPEECH_DEVICE`. Only the left channel is wired. |
 
-## UX Architecture
+## Style
 
-**Pet:**
-- Visuals: The pet's state will be conveyed via the pixel art sprites in `assets/enkakumon-sprite.png`. Each frame is 100x100 pixels. Frame 1 is the normal (idle) state; 3 the unhealthy state; 5 the sleeping state; and 6 the dead state. Frames 2 and 4 are the speaking frames for normal and unhealthy: while the pet speaks a surprise's dialogue, it alternates between its frame and its speaking frame every quarter-second. The frame is drawn at 2x, black on white as drawn. Below it, a black health bar shows `health`.
-- Icons: `assets/enkakumon-icons.png` holds 16x16 icons, drawn at 2x (32x32) 4 px in from their corner. A status icon at the top left shows the worst current reading of CO2, temperature, VOC and noise: icon 3 if all are within their warn levels, 4 if any is above (orange on the Data screen), 5 if any is above 1.5x (red). Icons 1 and 2 are the settings button. Icon 6 replaces the status icon for the whole of a surprise.
-- Health: The pet's health will be managed by an overarching `int` variable `health`, which ranges from 0-100 as a percentage health value. It defaults to `100` when the program first starts. The unhealthy state begins at `health = 50`, and dead at `0`. 
-- Health calculations: `health` should update once every five minutes, adding or subtracting `1` based on whether environmentally significant variables have improved or declined during that period. The significant variables and their deciding values (the `PET_*_MAX` keys in `enkakumon.conf`) are:
+- Black on white for both the pet and the graphs. Use color only to convey important information.
+- Text uses `assets/pirkkala.ttf`, sparingly. It is a pixel font: render it only at 16, 32 or 48 px. It covers ASCII only, so on-screen text must be ASCII ("CO2", "C").
 
-  | Variable | Sensor | Bad side |
+## Navigation
+
+Two buttons at the bottom, "Pet" and "Data", switch sides. The current side's button is filled black. The Pet side shows on start.
+
+## Pet
+
+- **Sprite:** `assets/enkakumon-sprite.png` holds 100×100 frames, drawn at 2× in black on white. Frame 1 is idle, 3 unhealthy, 5 sleeping and 6 dead. Frames 2 and 4 are the speaking frames for idle and unhealthy. A black health bar below the sprite shows `health`.
+- **Icons:** `assets/enkakumon-icons.png` holds 16×16 icons, drawn at 2× and 4 px in from their corner. The status icon at the top left shows the worst current CO2, temperature, VOC or noise reading. It is icon 3 if all are within their warn levels, 4 if any is above (orange on Data), and 5 if any is above 1.5× (red). Icon 6 replaces it for the whole of a surprise. Icons 1 and 2 are the settings button at the top right.
+- **Health:** an integer from 0 to 100 that starts at 100. The pet is unhealthy at 50 or below and dead at 0. Every five minutes of awake time, each significant reading is averaged, skipping missing values. If any average is above its limit, health goes down by 1; otherwise it goes up by 1. If none of them had readings, health doesn't change.
+
+  | Reading | Sensor | Limit (`enkakumon.conf`) |
   | --- | --- | --- |
-  | CO2 | SCD40 | above 1300 ppm |
-  | Temperature | SCD40 | above 30 °C |
-  | Air quality (VOC index) | SGP40 | above 150 |
-  | Noise | microphone | above 70 dB SPL |
-  | Proximity | APDS9960 | above 200 of 255 (the pet is covered) |
+  | CO2 | SCD40 | 1300 ppm (`PET_CO2_MAX`) |
+  | Temperature | SCD40 | 30 °C (`PET_TEMP_MAX`) |
+  | Air quality (VOC index) | SGP40 | 150 (`PET_VOC_MAX`) |
+  | Noise | microphone | 70 dB SPL (`PET_DB_MAX`) |
+  | Proximity | APDS9960 | 200 of 255, meaning the pet is covered (`PET_PROXIMITY_MAX`) |
 
-  Each variable is averaged over the five minutes, skipping missing readings. If any average is on the bad side, `health -= 1`; otherwise `health += 1`. If no variable had readings, health does not change. Health stays within 0-100. All but proximity are also the Data graphs' warn lines.
-- Sleep: the pet sleeps when it is dark (APDS9960 clear channel below 10, `PET_DARK_LIGHT`) but not covered, for 30 seconds. It wakes as soon as it is light. Health updates and surprises pause while it sleeps, and a surprise in progress is cancelled without a penalty. Being covered is not sleep: it counts as bad proximity.
-- Death: at `health = 0` the pet is dead. Health and surprises stop, and the screen reads "tap to reincarnate". A tap on the pet hatches a new one at `100`.
-- Surprises: On occasion, the pet should make use of its non-environmentally significant sensors to give the user surprise tasks which change its health by more significant amounts. The pet's dialogue at the top of the Pet screen (up to three lines) names the task: a random line, picked when the surprise starts, from its block in `assets/dialogue.txt`. The blocks, separated by blank lines, are music, color (`#color` is replaced by the color's name), walk, talk while healthy, talk while unwell, and hurt.
-     - Color sensor: The pet asks to see red, green or blue (the prompt shows a swatch of the color). It is fulfilled when the APDS9960's channel for that color reads at least 1.5 times each of the other two (`PET_COLOR_RATIO`). If the request is fulfilled within 30 seconds, `health += 15`; if not `health -= 15`.
-     - Pedometer: The pet asks to go on a walk. If the pedometer counts 10 new steps (`PET_WALK_STEPS`) within 30 seconds, `health += 15`; if not `health -= 15`.
-     - Microphone: The pet asks to hear music. If the microphone reads at least 60 dB SPL (`PET_MUSIC_DB`) for 5 seconds in total (`PET_MUSIC_S`) within 30 seconds, `health += 15`; if not `health -= 15`.
-     - Talk: the pet only speaks, for 10 seconds, with no health change. It uses the healthy talk lines if the status icon is green when it starts, otherwise the unwell ones.
-     - These surprises come at random intervals of one to two times the interval setting (10 minutes by default, so 10 to 20 minutes) of awake time, one at a time, with the four kinds equally likely. The countdown pauses while the settings page or the Data side is open, so a surprise only starts on the Pet screen; one already running carries on.
-- Every health change shows on the health bar for 5 seconds: the change as a green (gain) or red (loss) segment and the rest black. Then the bar returns to all black.
-- Every health loss (outside a surprise's dialogue) makes the pet say a random hurt line from the last block of `assets/dialogue.txt`, shown at the top for the same 5 seconds and spoken if voice is on.
-- Settings: the icon at the top right of the Pet screen opens a settings page (it shows icon 2 while open; tap it or "pet" to close). Each row is one setting; a tap on the row changes it, and "on" is filled black:
-     - Events: on/off (default on). Off cancels a surprise in progress without a penalty, and no more come until it is on again.
-     - Interval: 1m / 5m / 10m (default 10m), the base of the surprise interval above. A change reschedules the next surprise at once. Greyed while events are off.
-     - Screen sleep: on/off (default on). When on, the screen turns off after five minutes without motion from the LSM6DSOX (more than `SCREEN_MOTION_MIN` m/s² beyond 1 g) or a tap, and nothing is drawn while it is off. Motion or a tap turns it back on; that tap does nothing else. The backlight is wired to power, so it stays lit; only the panel and the UI's drawing stop.
-     - Voice: on/off (default on). When on, the pet speaks its surprise dialogue through the speaker with eSpeak NG (a robotic voice; the `SPEECH_*` keys in `enkakumon.conf`), and the speaking animation plays only while it speaks. Speech stops when the surprise ends or voice is turned off.
-  The daemon stores the settings with the pet and publishes them in every JSON line. A new pet keeps them.
-- Data: `health` and the settings are saved to `pet.state` every 60 seconds, when a setting changes, and when the daemon stops, so a shutdown freezes the pet (a dead pet stays dead) rather than resetting it.
+  All the limits except proximity are also the warn levels on the Data graphs.
+- **Health bar:** every health change shows on the bar for 5 seconds, as a green (gain) or red (loss) segment, with the rest black.
+- **Hurt:** every health loss outside a surprise makes the pet say a random hurt line for those 5 seconds. The line is spoken too if voice is on.
+- **Sleep:** the pet falls asleep after 30 s of darkness (clear light below `PET_DARK_LIGHT`) while not covered, and wakes as soon as it is light. While it sleeps, health updates and surprises pause, and a surprise in progress is cancelled without a penalty. Being covered is not sleep: it counts as bad proximity.
+- **Death:** at 0 health the pet is dead. Health updates and surprises stop, and the screen reads "tap to reincarnate". A tap on the pet hatches a new one at 100.
+- **Persistence:** a shutdown freezes the pet rather than resetting it, and a dead pet stays dead (see [Pet in `enkakumon daemon.md`](enkakumon%20daemon.md#pet)).
 
-**Data:**
-- Visuals: line graphs drawn with Pillow by `render_graph` in `src/ui/display.py`, as currently implemented. Each screen shows one metric (CO2 in ppm, temperature in C, air quality as the VOC index, noise in dB SPL). From top to bottom it has the title, the current value in large text with its unit, and a line graph with min/max labels on the y axis and time labels on the x axis. Text is black at 16 px for the title and labels and 48 px for the value; secondary text (unit, axis labels, status messages) is grey. Missing samples break the line, and when the latest value is missing "no data" replaces the value.
-- Color: A dashed orange line marks the metric's warn level, its `PET_*_MAX` value (CO2 1300 ppm, temperature 30 C, VOC 150, noise 70 dB). The current value turns orange above the warn level and red above 1.5× it. Each data type's name also has a different color: CO2 is blue, temperature is dark red, air quality is green, noise is purple.
-- Navigation: the metric screens are cycled using a dedicated button at the top of the screen: the metric's name, marked with ">".
-- Time: Another button at the top right of the screen cycles through time periods. The 10-minute view is drawn from live readings; the longer ones from the daemon's 48-hour minute history (`history.bin`). Intervals should be 10 minutes, 1 hour, 12 hours, 24 hours, and 48 hours. If the device detects that there has been a skip in time (i.e. the device has been powered off for some period of time), a graphical line (dashed, gray) should be simply rendered on the graph to indicate that there has been a time skip.
-- A non-graph screen should also occupy the data source queue, called "other". It should have four quadrants, displaying the values of color (with a swatch), proximity, recent steps, and light level. Recent steps are the steps counted in the last 10 minutes; the swatch shows the color's hue at full brightness, next to the raw red, green and blue readings.
+### Surprises
+
+Surprises are tasks that use the other sensors and change health by larger amounts. Only one runs at a time, and each of the four kinds is equally likely. They come after a random one to two times the interval setting of awake time (10 to 20 minutes by default). The countdown pauses while the settings page or the Data side is open, so a surprise starts only on the Pet screen. A surprise that is already running carries on.
+
+Each task lasts 30 seconds. Completing it in time gives +15 health; failing gives −15.
+
+- **Color:** the pet asks to see red, green or blue, and the prompt shows a swatch of that color. The task is done when that APDS9960 channel reads at least 1.5× each of the other two (`PET_COLOR_RATIO`).
+- **Walk:** done after 10 new pedometer steps (`PET_WALK_STEPS`).
+- **Music:** done after the microphone has read at least 60 dB SPL (`PET_MUSIC_DB`) for 5 seconds in total (`PET_MUSIC_S`).
+- **Talk:** the pet only speaks, for 10 seconds, with no health change.
+
+**Dialogue:** when a surprise starts, the UI picks a random line from that surprise's block of `assets/dialogue.txt` and shows it at the top of the Pet screen, in up to three lines. Blocks are separated by blank lines. In order they are: music, color (`#color` is replaced by the color's name), walk, talk while healthy, talk while unwell, and hurt. Talk uses the healthy lines if the status icon is green when the surprise starts. If voice is on, the line is spoken with eSpeak NG (the `SPEECH_*` keys). While the pet speaks, it switches between its frame and its speaking frame every quarter-second. Speech stops when the surprise ends or voice is turned off.
+
+## Settings
+
+The icon at the top right of the Pet screen opens the settings page. While the page is open, the icon shows icon 2; tapping it or "Pet" closes the page. Each row is one setting, and a tap on the row changes it. The "on" choice is filled black.
+
+- **Events:** on/off (default on). Turning it off cancels a surprise in progress without a penalty, and no more surprises come until it is on again.
+- **Interval:** 1m / 5m / 10m (default 10m), the base of the surprise interval. A change reschedules the next surprise at once. The row is greyed while events are off.
+- **Screen sleep:** on/off (default on). When on, the screen turns off after five minutes without a tap or motion (more than `SCREEN_MOTION_MIN` m/s² beyond 1 g). Nothing is drawn while it is off. Motion or a tap turns it back on, and that tap does nothing else.
+- **Voice:** on/off (default on). Turns speech through the speaker on or off.
+
+The daemon stores the settings with the pet. A new pet keeps them.
+
+## Data
+
+Each Data screen shows one metric, and a button at the top left cycles through them: CO2 (ppm, blue), Temperature (C, dark red), Air quality (VOC index, green), Noise (dB SPL, purple), then "other". The button shows the metric's name, colored, marked with ">".
+
+- **Graph screens** (`render_graph` in `src/ui/display.py`): from top to bottom, the title, the current value in 48 px with its unit, and a line graph with min/max labels on the y axis and time labels on the x axis. Other text is 16 px, and secondary text is grey. A dashed orange line marks the warn level, the metric's `PET_*_MAX`. The current value turns orange above the warn level and red above 1.5× it. Missing samples break the line. When the latest value is missing, "no data" replaces the value.
+- **Period:** a button at the top right cycles through 10m, 1h, 12h, 24h and 48h. The 10-minute view is drawn from live readings, and the longer ones from the daemon's history. A dashed grey vertical line marks where the device was off.
+- **Other:** four quadrants show color, proximity, recent steps (counted over the last 10 minutes) and light level. The color quadrant has a swatch of the color's hue at full brightness, next to the raw red, green and blue readings.
+
+## Daemon interface
+
+The UI is a client of the daemon's socket. The protocol is defined in [IPC in `enkakumon daemon.md`](enkakumon%20daemon.md#ipc).
+
+- **Receives:** one JSON line per second. Each reading is appended to a 600-sample buffer per metric. A silence longer than 2.5 s is filled with missing samples, so outages draw as gaps. Malformed lines are skipped. Health, state, task and settings come from the latest line. A change in `task` starts or ends a surprise's dialogue, and a drop in `health` triggers the hurt line.
+- **Sends:**
+  - `tap` on a tap on the Pet screen (not on the settings button).
+  - `set <name> <value>` on a settings tap. The change shows at once, and the daemon's next line confirms it.
+  - `hold 1` when the UI leaves the Pet screen and `hold 0` when it returns. This is what pauses the surprise countdown.
+  - `history <minutes>` for the 1h to 48h periods. The request is repeated every minute, or after 5 s with no answer. Nothing is asked while the screen is off.
+- **Offline:** if the daemon is unreachable, the screen shows "daemon offline" and the UI retries every 2 s. If the daemon refuses the connection because `MAX_CLIENTS` is reached, the UI keeps retrying without logging each attempt.

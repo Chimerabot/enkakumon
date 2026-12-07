@@ -17,8 +17,6 @@ fds across restart, heartbeat within 60s of start.
 - Every allocation checked; every syscall’s error path handled and
 logged. The 48-hour soak is the test suite of last resort.
 - NEVER weaken, skip, or delete a test to make the suite pass.
-## Ownership
-- TBD
 ## Style
 - The machine is a Raspberry Pi Zero 2 W with very limited processing
 power: keep code appropriately lightweight.

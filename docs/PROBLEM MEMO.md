@@ -1,10 +1,8 @@
-**CS370 Term Project Problem Memo**
+# CS370 Term Project Problem Memo
 
 Gideon Rank & Navin Mani
 
 [GitHub](https://github.com/Chimerabot/enkakumon)
-
-AI has not yet been utilized for this project (no transcripts to submit)
 
 **Pitch**: This product is called “Enkakumon”, a wordplay on the Japanese term for “remote monitoring”. It is a digital pet-style device: pocket-sized, highly portable, and battery powered, with a small screen. It has a suite of sensors that determine local environmental hazards, and conveys them both through interactions with the pet (simulated illness, for example), and more detailed measurements (easily-accessible trend graphs, tables, and so on).
 
@@ -37,3 +35,11 @@ AI has not yet been utilized for this project (no transcripts to submit)
 6. **Risks**
 
    Attempting to make a highly portable (and thus, battery-powered) device with a compact footprint and suitably complex sensor suite will require a lot of careful design. The most major risk of this concept is probably whatever happens when a battery dies.
+
+## Deviations from this plan (final submission)
+
+   The final build is described in [DESIGN.md](DESIGN.md). Compared with this memo:
+
+   - **Power and portability:** the device runs on USB power with bare boards, not a battery in a pocket-sized case. Battery death is simulated by cutting power, and the pet and history survive it (DESIGN §4).
+   - **Sensors:** an SCD40 (CO₂, temperature, humidity) replaced the temperature/humidity/pressure/gas sensor, so there is no pressure reading. The UV sensor was never added, so the sunscreen example cannot be delivered. All the other "nice to have" parts were added: the gyroscope (used for motion and step counting), the proximity/color/light sensor and the microphone. A speaker was also added for the pet's voice.
+   - **Measurements:** sound is relative loudness and light is a raw count, because neither sensor is calibrated (DESIGN §5).
