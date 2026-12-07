@@ -222,8 +222,13 @@ void ipc_send(struct ipc *p, int slot, const char *line, size_t len)
     if (cl->fd < 0)
         return;
     ssize_t n = send(cl->fd, line, len, MSG_NOSIGNAL | MSG_DONTWAIT);
-    if (n < 0 || (size_t)n != len)
+    if (n < 0 || (size_t)n != len) {
+        const char *why = n >= 0                                 ? "short send (slow reader)"
+                          : errno == EAGAIN || errno == EWOULDBLOCK ? "send would block (slow reader)"
+                                                                    : strerror(errno);
+        fprintf(stderr, "enkakumond: ipc: dropped client in slot %d: %s\n", slot, why);
         ipc_drop(p, slot); /* slow or broken: never wait on it */
+    }
 }
 
 void ipc_publish(struct ipc *p, const char *line, size_t len)

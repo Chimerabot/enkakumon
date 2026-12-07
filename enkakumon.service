@@ -16,6 +16,7 @@ Type=simple
 User=enkakumon
 SupplementaryGroups=i2c audio
 WorkingDirectory=/home/enkakumon/enkakumon
+ExecStartPre=-+/bin/chown -R enkakumon: history.bin pet.state logs/daemon
 ExecStart=/home/enkakumon/enkakumon/enkakumond /home/enkakumon/enkakumon/enkakumon.conf
 Restart=on-failure
 RestartSec=2

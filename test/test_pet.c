@@ -315,6 +315,18 @@ static void write_file(const char *path, const char *text)
     }
 }
 
+static bool file_has(const char *path, const char *text)
+{
+    char buf[256] = "";
+    FILE *f = fopen(path, "r");
+    if (f == NULL)
+        return false;
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    return strstr(buf, text) != NULL;
+}
+
 static void test_save_load(void)
 {
     char dir[] = "/tmp/enkakumon-pet-XXXXXX";
@@ -329,21 +341,28 @@ static void test_save_load(void)
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 
     struct pet p = fresh(42), q = fresh(100);
-    CHECK(pet_save(&p, path) == 0);
+    CHECK(pet_save(&p, path, false) == 0);
     CHECK(stat(tmp, &st) != 0); /* no temp file left behind */
     CHECK(pet_load(&q, path) == 0 && q.health == 42);
 
     p.health = 0;
-    CHECK(pet_save(&p, path) == 0);
+    CHECK(pet_save(&p, path, false) == 0);
     CHECK(pet_load(&q, path) == 0 && pet_state(&q) == PET_DEAD); /* death is saved too */
 
     /* settings are saved too */
     p = fresh(42);
     p.set = (struct pet_settings){ .events = false, .event_min = 5, .screen_sleep = false };
     q = fresh(100);
-    CHECK(pet_save(&p, path) == 0);
+    CHECK(pet_save(&p, path, false) == 0);
     CHECK(pet_load(&q, path) == 0 && q.health == 42 && !q.set.events && q.set.event_min == 5 &&
           !q.set.screen_sleep);
+
+    p = fresh(42);
+    q = fresh(100);
+    CHECK(pet_save(&p, path, false) == 0 && file_has(path, "clean_exit=0\n"));
+    CHECK(pet_load(&q, path) == 0 && q.health == 42);
+    CHECK(pet_save(&p, path, true) == 0 && file_has(path, "clean_exit=1\n"));
+    CHECK(pet_load(&q, path) == 0 && q.health == 42);
 
     /* a file from before settings existed keeps the default settings */
     write_file(path, "health=33\n");
@@ -354,7 +373,7 @@ static void test_save_load(void)
     fprintf(stderr, "--- expected pet errors follow ---\n");
     const char *bad[] = { "health=abc\n", "health=101\n", "health=-1\n", "junk\n", "", "health=5x\n",
                           "health=5\nevents=2\n", "health=5\nevent_min=0\n",
-                          "health=5\nevent_min=61\n", "health=5\nscreen_sleep=x\n",
+                          "health=5\nevent_min=61\n", "health=5\nscreen_sleep=x\n", "health=5\nclean_exit=2\n",
                           "events=0\nhealth=5\n", "health=5\nfoo=1\n" };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         write_file(path, bad[i]);
@@ -365,7 +384,7 @@ static void test_save_load(void)
     CHECK(pet_load(&q, path) == -1 && q.health == 100);
 
     snprintf(path, sizeof(path), "%s/missing/pet.state", dir);
-    CHECK(pet_save(&p, path) == -1);
+    CHECK(pet_save(&p, path, false) == -1);
     fprintf(stderr, "--- end of expected pet errors ---\n");
     CHECK(rmdir(dir) == 0);
 }

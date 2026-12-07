@@ -214,14 +214,15 @@ static int fsync_dir(const char *path)
     return rc;
 }
 
-int pet_save(const struct pet *p, const char *path)
+int pet_save(const struct pet *p, const char *path, bool clean)
 {
     char tmp[PATH_MAX], buf[96];
     int fd = -1;
     const char *step = "path";
 
-    int len = snprintf(buf, sizeof(buf), "health=%d\nevents=%d\nevent_min=%d\nscreen_sleep=%d\n",
-                       p->health, p->set.events, p->set.event_min, p->set.screen_sleep);
+    int len = snprintf(buf, sizeof(buf),
+                       "health=%d\nevents=%d\nevent_min=%d\nscreen_sleep=%d\nclean_exit=%d\n",
+                       p->health, p->set.events, p->set.event_min, p->set.screen_sleep, clean);
     int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     if (n < 0 || (size_t)n >= sizeof(tmp)) {
         errno = ENAMETOOLONG;
@@ -283,6 +284,7 @@ int pet_load(struct pet *p, const char *path)
     char line[32];
     const char *why = NULL;
     long health = -1, v;
+    int clean = -1;
     struct pet_settings s = p->set; /* lines after health are optional */
 
     FILE *f = fopen(path, "re");
@@ -300,6 +302,8 @@ int pet_load(struct pet *p, const char *path)
             s.event_min = (int)v;
         else if (parse_line(line, "screen_sleep", 0, 1, &v))
             s.screen_sleep = v;
+        else if (parse_line(line, "clean_exit", 0, 1, &v))
+            clean = (int)v;
         else
             why = "corrupt";
     }
@@ -313,5 +317,7 @@ int pet_load(struct pet *p, const char *path)
     }
     p->health = (int)health;
     pet_configure(p, &s);
+    if (clean == 0)
+        fprintf(stderr, "enkakumond: previous run ended uncleanly (crash, kill or power loss)\n");
     return 0;
 }

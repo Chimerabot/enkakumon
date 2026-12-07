@@ -4,6 +4,7 @@
 - Build: ‘make‘ Update (on the Pi): ‘git pull && make‘
 - Tests: ‘make test‘ Sanitizers: ‘make asan‘ Valgrind: ‘make memcheck‘
 - Soak sanity: ‘make soakcheck‘ (1-hour miniature of the 48h run)
+- Evaluation: ‘make tools‘, then the scripts in tools/; what to run and how to read it is in docs/EVALUATION.md
 - A change is DONE only when build, test, and asan pass. Show output.
 On the Pi, ASan fails at startup (incompatible with its kernel), so
 memcheck stands in for asan there.
@@ -26,6 +27,8 @@ goto-cleanup for multi-resource functions.
 - Python permitted only under ui/. No graded mechanism
 may live there.
 - Smallest diff that passes. Do not refactor unrelated code.
+- Avoid writing comments whenever possible. If necessary to explain a
+certain feature, keep the comment less than a sentence long.
 ## Workflow
 - Multi-file or algorithmic change: plan first, wait for approval.
 - Hardware bugs: paste real evidence (dmesg, timing capture,
