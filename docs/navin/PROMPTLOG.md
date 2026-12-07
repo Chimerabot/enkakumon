@@ -131,6 +131,7 @@ Outcome / what I'd do differently:
 
 - What I asked: to start Step 1 (the C sensor daemon) by following the code plan.
 - Commits: 619329c (Step 1, driver registers), 9d1f29e (Gideon's fix)
+
 - What the agent proposed:
   - The problem it saw: the plan said to copy the Adafruit driver's pedometer_enable/pedometer_steps. The agent pointed out that the driver uses LSM6DS33 registers (TAP_CFG 0x58, CTRL10_C 0x19, STEP_COUNTER 0x4B) even on the LSM6DSOX. On the DSOX, the pedometer lives in a separate "embedded-functions bank" (FUNC_CFG_ACCESS 0x01 → EMB_FUNC_EN_A 0x04 bit 3, steps at 0x62/0x63).
   - The risk it named: copying the driver "may give a step count that never moves".
@@ -143,23 +144,36 @@ Outcome / what I'd do differently:
 - My judgment: On October 27, I stuck to Gideon’s spec because changing his design based on an AI's unverified memory didn't feel right, especially since he had the Pi and I couldn't test the register address myself. I went with the written plan, and the agent noted in his test instructions that the step count might stay at zero. Looking back, that was a reasonable call given the info I had, but still not ideal—I essentially passed along code we suspected wouldn't work. What I should have done was just pull up the LSM6DSOX datasheet right then to settle it, rather than treating it as a dilemma between Gideon's document and the AI.
 - Outcome / what I'd do differently: The step counter works now after Gideon patched the register in commit 9d1f29e. Next time, I won't let an unverified question mark pass downstream—I'll consult the datasheet or check with my partner before committing.
 
-### Episode 5: Reviewing Gideon's pedemeter and UI commits
+### Episode 5: Reviewing Gideon's pedometer and UI commits
 - Date / session: Dec 4, 2026, 34f4ad29-2829-47c6-8528-98b08c58aff2.jsonl
 - Commits reviewed: 9d1f29e (Gideon), 4b5d479 (Gideon)
-
+- What I asked: for the agent to walk me through Gideon's commits. It suggested questions, and I picked three to send him.
 - What I questioned: 
    - 1. Pedometer fix (9d1f29e): how did you verify it? The unit tests can't check register addresses, so I'm guessing you tested it on the Pi. Did you see steps count up when you walked around with it? If you still have the ./enkakumond --print output (or can grab a few lines), could you send it?
+
    - 2. Pedometer fix: does the step reset clear itself? In lsm_init you set PEDO_RST_STEP (bit 7 of EMB_FUNC_SRC) to zero the count, but nothing ever clears that bit again. Did you check that the count still goes up afterwards and doesn't stay stuck at 0? Or does the datasheet say the bit clears itself?
+
    - 3. UI warm-up text (4b5d479): is the 60 s timer measured from the right moment? It starts when the UI connects, but the SGP40's 45 s blackout starts when the daemon starts. So if the UI restarts while the daemon has been running for hours and the SGP40 is actually broken, the screen would say "warming up" for a minute when it should say "sensor offline". Is that worth fixing, or is it fine since it's only a minute? (Also, why 60 instead of 45? Just a margin?)
 
 - His answers:
-   - Pedometer testing on the Pi worked fine, the step counter incremented as intended (but I don't have any print output saved)
+   - Pedometer testing on the Pi worked fine, the step counter incremented as intended (but I don't have any print output saved).
    - The step reset clears itself fine, but I have not checked whether the count still goes up afterwards. This may require a fix.
    - I think this is fine since it's only a minute, and also since the SGP40 sensor has proven reliable on long runs of the device so far. The 60-45 difference is a margin, but ultimately an unimportant one.
    
+- My Judgement:
+   - Q1 (pedometer verification): Gideon confirmed he tested the step counter on the Pi and saw the steps go up, but he didn't save any terminal output to the log. This matters because make test runs on the lab machine without a sensor attached, so unit tests can't catch a wrong register address. Only running it on the real Pi can prove the sensor is actually talking and tracking steps. Because we don't have saved proof from his run, I accepted his answer for now, but I still need to re-test it on the Pi myself and save the terminal output to make sure it truly works.
+   
+   - Q2 (step reset): His two sentences describe different things: saying it "clears itself fine" just means the count resets back to zero, while "I have not checked whether the count still goes up" means he hasn't checked if the sensor starts counting again after that. If the count stays stuck at zero on the hardware, the pet can't finish the walk task, which means after 30 seconds the task will time out and the pet loses 15 health for no reason. This is still open until our re-test on the Pi shows that steps actually count up after a reset.
+   
+   - Q3 (warm-up timer): Starting the 60-second timer when the UI connects instead of when the daemon starts is fine to leave alone. The worst that happens is the screen says "warming up" for a minute when it shouldn't, which only happens if the UI restarts while the SGP40 is broken, and that sensor has been reliable on our long runs anyway. Asking was still worthwhile, because a good review question can have "no change" as its answer, and checking it gave me an idea of what can happen during an outage and made sure it wasn't breaking anything in the code.
+   
+- Evidence: None yet. Gideon didn't save output; Pi re-test pending.
+
 - What changed:
-   - Q3: nothing, deliberately (accepted).
-   - Q1/Q2: a follow-up question, plus a Pi re-test planned
+      - Q1: accepted for now, but not verified; I'll re-test on the Pi and save the output.
+      - Q2: open; a fix may be needed, depending on the re-test.
+      - Q3: no change (accepted).
+
 
 
 
