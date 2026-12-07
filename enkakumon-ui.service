@@ -14,7 +14,7 @@ After=enkakumon.service
 [Service]
 Type=simple
 User=enkakumon
-SupplementaryGroups=gpio spi i2c
+SupplementaryGroups=gpio spi i2c audio
 WorkingDirectory=/home/enkakumon/enkakumon
 ExecStart=/home/enkakumon/enkakumon-env/bin/python src/ui/main.py enkakumon.conf
 Restart=on-failure

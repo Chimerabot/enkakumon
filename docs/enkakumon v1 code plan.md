@@ -29,7 +29,7 @@ test/      C unit tests run by make test / asan / memcheck (test_main.c, test_pe
 **Environment:**
 
 - Raspberry Pi OS Lite 64-bit, headless. Reach it with `ssh enkakumon@enkakumon.local` on the same network. I2C, SPI and audio overlays enabled. Already set up.
-- Add: `sudo apt install build-essential libasound2-dev valgrind socat git`.
+- Add: `sudo apt install build-essential libasound2-dev valgrind socat git espeak-ng alsa-utils`.
 - Python venv at `~/enkakumon-env` with `adafruit-blinka`, `adafruit-circuitpython-tsc2007` and `adafruit-circuitpython-rgb-display`, plus system Pillow (the UI's only dependencies; `enkakumon-ui.service` runs this venv's python).
 - Repo: a clone of the GitHub repo at `~/enkakumon/`. Code may be written elsewhere, but it is built, run and validated only on the Pi: `git pull && make`. `sudo make install` (once) installs and enables `enkakumon.service` and `enkakumon-ui.service`, which start the daemon and the UI at every boot. For testing, run `./enkakumond --print [conf]` or `python src/ui/main.py` by hand.
 
@@ -57,7 +57,7 @@ Use the datasheet and the matching Adafruit Python driver as references for each
 | TSC2007 (touch) | I2C 0x48 | `adafruit_tsc2007.TSC2007` (UI, Python) | `touched`, `touch` → raw x/y/pressure; map to pixels with min/max in config |
 | ILI9341 display, 240×320 | SPI CE0, D/C = GPIO 25, RST = GPIO 24 | `adafruit_rgb_display.ili9341.ILI9341` (UI, Python) | Draw with Pillow, push with `disp.image(img)`; baudrate 24 MHz; full redraw \~0.2 s |
 | SPH0645 mic | I2S, ALSA card name contains `googlevoicehat` | libasound | Open `plughw:<card>`, 48 kHz, mono, S32_LE. dB SPL ≈ 20·log10(RMS / 2³¹) + `DB_OFFSET` (default 120); subtract mean first |
-| Speaker | PWM audio, default ALSA output | (unused in Steps 1–2) | — |
+| Speaker (Adafruit STEMMA Speaker 3885) | PWM audio on GPIO 12 (`dtparam=audio=on`, `dtoverlay=audremap,pins_12_13`), ALSA card `Headphones` (bcm2835) | `aplay` | Mono; only the left channel (GPIO 12) is wired. The UI plays `espeak-ng --stdout` through `aplay -D plughw:CARD=Headphones,DEV=0`. GPIO 12/13 are taken by audio |
 
 All I2C devices share `/dev/i2c-1` (raw `ioctl(I2C_RDWR)` in C; `board.I2C()` in Python).
 

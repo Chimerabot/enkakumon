@@ -106,9 +106,11 @@ static bool apply_settings(void)
         s.event_min = req->event_min;
     if (req->screen_sleep >= 0)
         s.screen_sleep = req->screen_sleep;
+    if (req->voice >= 0)
+        s.voice = req->voice;
     ipc_settings_clear(&d.ipc);
     if (s.events == d.pet.set.events && s.event_min == d.pet.set.event_min &&
-        s.screen_sleep == d.pet.set.screen_sleep)
+        s.screen_sleep == d.pet.set.screen_sleep && s.voice == d.pet.set.voice)
         return false;
     pet_configure(&d.pet, &s);
     return true;
@@ -141,6 +143,7 @@ static void cycle(uint64_t ticks)
     for (; d.ipc.taps > 0; d.ipc.taps--)
         pet_tap(&d.pet);
     bool save_now = apply_settings();
+    d.pet.hold = ipc_holding(&d.ipc);
     pet_update(&d.pet, &r, dt);
     struct pet_status ps = {
         .health = d.pet.health,
@@ -149,6 +152,7 @@ static void cycle(uint64_t ticks)
         .events = d.pet.set.events,
         .event_min = d.pet.set.event_min,
         .screen_sleep = d.pet.set.screen_sleep,
+        .voice = d.pet.set.voice,
     };
     if (save_now || t0.tv_sec - d.last_save >= d.conf.pet_save_s) {
         pet_save(&d.pet, d.conf.pet_path, false); /* logs its own failure */

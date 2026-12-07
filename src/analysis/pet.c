@@ -10,7 +10,7 @@
 #include <unistd.h>
 
 static const char *const state_names[] = { "idle", "sleeping", "unhealthy", "dead" };
-static const char *const task_names[] = { NULL, "red", "green", "blue", "walk", "music" };
+static const char *const task_names[] = { NULL, "red", "green", "blue", "walk", "music", "talk" };
 
 static void reset_window(struct pet *p)
 {
@@ -32,7 +32,8 @@ void pet_init(struct pet *p, const struct conf *c)
 {
     memset(p, 0, sizeof(*p));
     p->conf = c;
-    p->set = (struct pet_settings){ .events = true, .event_min = PET_EVENT_MIN, .screen_sleep = true };
+    p->set = (struct pet_settings){ .events = true, .event_min = PET_EVENT_MIN, .screen_sleep = true,
+                                    .voice = true };
     p->health = PET_HEALTH_START;
     p->last_steps = NAN;
     schedule_next(p);
@@ -41,7 +42,7 @@ void pet_init(struct pet *p, const struct conf *c)
 void pet_start_task(struct pet *p, enum pet_task t)
 {
     p->task = t;
-    p->task_s = PET_TASK_S;
+    p->task_s = t == TASK_TALK ? PET_TALK_S : PET_TASK_S;
     p->progress = 0.0;
 }
 
@@ -69,6 +70,8 @@ static bool task_done(struct pet *p, const struct readings *r, double dt, double
         if (!isnan(r->db) && r->db >= p->conf->pet_music_db)
             p->progress += dt;
         return p->progress >= p->conf->pet_music_s;
+    case TASK_TALK:
+        return false;
     default:
         return color_shown(p, r);
     }
@@ -123,16 +126,17 @@ void pet_update(struct pet *p, const struct readings *r, double dt)
     }
 
     if (p->task == TASK_NONE) {
-        if (p->set.events && (p->task_s -= dt) <= 0) {
-            long k = random() % 3;
+        if (p->set.events && !p->hold && (p->task_s -= dt) <= 0) {
+            long k = random() % 4;
             pet_start_task(p, k == 0 ? (enum pet_task)(TASK_RED + random() % 3)
-                              : k == 1 ? TASK_WALK : TASK_MUSIC);
+                              : k == 1 ? TASK_WALK : k == 2 ? TASK_MUSIC : TASK_TALK);
         }
     } else if (task_done(p, r, dt, new_steps)) {
         p->health += PET_TASK_REWARD;
         schedule_next(p);
     } else if ((p->task_s -= dt) <= 0) {
-        p->health -= PET_TASK_REWARD;
+        if (p->task != TASK_TALK)
+            p->health -= PET_TASK_REWARD;
         schedule_next(p);
     }
 
@@ -221,8 +225,9 @@ int pet_save(const struct pet *p, const char *path, bool clean)
     const char *step = "path";
 
     int len = snprintf(buf, sizeof(buf),
-                       "health=%d\nevents=%d\nevent_min=%d\nscreen_sleep=%d\nclean_exit=%d\n",
-                       p->health, p->set.events, p->set.event_min, p->set.screen_sleep, clean);
+                       "health=%d\nevents=%d\nevent_min=%d\nscreen_sleep=%d\nvoice=%d\nclean_exit=%d\n",
+                       p->health, p->set.events, p->set.event_min, p->set.screen_sleep,
+                       p->set.voice, clean);
     int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     if (n < 0 || (size_t)n >= sizeof(tmp)) {
         errno = ENAMETOOLONG;
@@ -302,6 +307,8 @@ int pet_load(struct pet *p, const char *path)
             s.event_min = (int)v;
         else if (parse_line(line, "screen_sleep", 0, 1, &v))
             s.screen_sleep = v;
+        else if (parse_line(line, "voice", 0, 1, &v))
+            s.voice = v;
         else if (parse_line(line, "clean_exit", 0, 1, &v))
             clean = (int)v;
         else
