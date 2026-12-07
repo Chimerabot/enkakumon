@@ -72,7 +72,7 @@ ASK_AGAIN_S = 5.0   # re-ask if a history request got no answer
 HEALTH_FLASH_S = 5.0
 SCREEN_SLEEP_S = 300.0
 EVENT_MINS = (1, 5, 10)  # the interval setting's choices
-SPEAK_S = 0.5
+SPEAK_S = 0.25
 DIALOGUE_PATH = os.path.join(ui.ASSETS, "dialogue.txt")
 DIALOGUE = {"music": 0, "red": 1, "green": 1, "blue": 1, "walk": 2, "talk": 3}  # talk: 4 if unwell
 HURT, DIALOGUE_BLOCKS = 5, 6
@@ -94,7 +94,7 @@ class Voice:
         self._speak = ["espeak-ng", "--stdout", "-v", str(conf.get("SPEECH_VOICE", "en+robosoft")),
                        "-p", str(conf.get("SPEECH_PITCH", 30)),
                        "-s", str(conf.get("SPEECH_RATE", 140)),
-                       "-a", str(conf.get("SPEECH_VOLUME", 80))]
+                       "-a", str(conf.get("SPEECH_VOLUME", 40))]
         self._play = ["aplay", "-q", "-D",
                       str(conf.get("SPEECH_DEVICE", "plughw:CARD=Headphones,DEV=0"))]
         self._procs = []  # [espeak-ng, aplay]

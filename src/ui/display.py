@@ -8,12 +8,12 @@ Run on its own to calibrate touch: python src/ui/display.py.
 
 Acceptance tests (on the Pi):
   Every screen has "pet" and "data" buttons at the bottom; the current one is
-  filled black. Pet: the sprite frame for the state, a health bar (red at or
-  below 50), a status icon at the top left (good, warn or bad readings), a
+  filled black. Pet: the sprite frame for the state, a black health bar,
+  a status icon at the top left (good, warn or bad readings), a
   settings icon at the top right and, during a surprise, the event icon in
   place of the status icon, its dialogue (up to three lines, ending in a
   swatch for color tasks) and, while it is spoken, the speaking frame every
-  other half-second. Settings: the open settings icon; rows for events
+  other quarter-second. Settings: the open settings icon; rows for events
   (on/off), interval (1m/5m/10m), screen sleep (on/off) and voice (on/off);
   "on" is filled black.
   Data: the metric's name in its color (tap for the next screen) and the time
@@ -197,7 +197,7 @@ def render_pet(health, state, task, status=None, line=None, speaking=False, chan
                     fill=GREEN if change > 0 else RED)
     elif health > 0:
         d.rectangle([x0 + 2, y0 + 2, bar_x(health), y1 - 2],
-                    fill=RED if health <= 50 else BLACK)
+                    fill=BLACK)
     _nav(d, "pet")
     return img
 
