@@ -19,7 +19,7 @@ health bar for HEALTH_FLASH_S. While the UI is off the Pet screen it sends
 Surprises: when one starts, a random line is picked from its block of
 assets/dialogue.txt (music, color, walk, then talk while the status icon is
 green, else talk while unwell) and kept until it ends. If the voice setting
-is on, espeak-ng speaks it (SPEECH_* keys); while it speaks, the pet
+is on, espeak-ng speaks it through aplay on the speaker (SPEECH_* keys); while it speaks, the pet
 alternates with its speaking frame every SPEAK_S. Speech stops when the
 surprise ends or voice is turned off. Any health loss outside a surprise
 shows and speaks a hurt line (the last block) for HEALTH_FLASH_S.
@@ -87,16 +87,17 @@ def number(v):
 
 
 class Voice:
-    """One espeak-ng process at a time, in the background; failures are logged once."""
+    """espeak-ng piped to aplay on SPEECH_DEVICE, in the background, one line
+    at a time; failures are logged once. speaking() lasts as long as playback."""
 
     def __init__(self, conf):
-        self._args = ["espeak-ng", "-v", str(conf.get("SPEECH_VOICE", "en+robosoft")),
-                      "-p", str(conf.get("SPEECH_PITCH", 30)),
-                      "-s", str(conf.get("SPEECH_RATE", 140))]
-        device = str(conf.get("SPEECH_DEVICE", "default"))
-        if device != "default":
-            self._args += ["-d", device]
-        self._proc = None
+        self._speak = ["espeak-ng", "--stdout", "-v", str(conf.get("SPEECH_VOICE", "en+robosoft")),
+                       "-p", str(conf.get("SPEECH_PITCH", 30)),
+                       "-s", str(conf.get("SPEECH_RATE", 140)),
+                       "-a", str(conf.get("SPEECH_VOLUME", 80))]
+        self._play = ["aplay", "-q", "-D",
+                      str(conf.get("SPEECH_DEVICE", "plughw:CARD=Headphones,DEV=0"))]
+        self._procs = []  # [espeak-ng, aplay]
         self._logged = False
 
     def _fail(self, msg):
@@ -107,30 +108,43 @@ class Voice:
     def say(self, text):
         self.stop()
         try:
-            self._proc = subprocess.Popen(self._args, stdin=subprocess.PIPE,
-                                          stdout=subprocess.DEVNULL)
-            self._proc.stdin.write(text.encode())
-            self._proc.stdin.close()
+            speak = subprocess.Popen(self._speak, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self._procs.append(speak)
+            self._procs.append(subprocess.Popen(self._play, stdin=speak.stdout,
+                                                stdout=subprocess.DEVNULL))
+            speak.stdout.close()  # aplay holds the read end
+            speak.stdin.write(text.encode())
+            speak.stdin.close()
         except OSError as e:
             self._fail(e)
+            self.stop()
 
     def speaking(self):
-        if self._proc is None or self._proc.poll() is None:
-            return self._proc is not None
-        if self._proc.returncode > 0:
-            self._fail(f"espeak-ng exited {self._proc.returncode}")
-        self._proc = None
+        if not self._procs:
+            return False
+        if self._procs[-1].poll() is None:
+            return True
+        for p in self._procs:
+            try:
+                rc = p.wait(1)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                rc = p.wait()
+            if rc > 0:
+                self._fail(f"{p.args[0]} exited {rc}")
+        self._procs = []
         return False
 
     def stop(self):
-        if self._proc is not None and self._proc.poll() is None:
-            self._proc.terminate()
-            try:
-                self._proc.wait(1)
-            except subprocess.TimeoutExpired:
-                self._proc.kill()
-                self._proc.wait()
-        self._proc = None
+        for p in self._procs:
+            if p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(1)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+        self._procs = []
 
 
 class DaemonClient:
