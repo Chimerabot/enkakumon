@@ -1,306 +1,216 @@
-# Evaluation guide
+# enkakumon - Evaluation
 
-This guide covers each part of the final evaluation. For each part it explains:
+CS370 term project - Gideon Rank & Navin Mani - Dec 2026
 
-- **why it matters**;
-- **what to run**;
-- **where the result lands**;
-- **how to read it**;
-- **how to talk about it** at the defense, including when the numbers look bad.
+All measurements were taken on the Pi Zero 2 W, running the installed services on USB power (from a Wii in Gideon's apartment's living room, which is kind of funny). Raw data is under `logs/` (submitted alongside the repo):
 
-Every command runs on the Pi from the repository folder. Every result is a plain text or Markdown file under `logs/`.
+- `logs/soak/20261204-024554/`: the 48 h soak (Dec 4 02:45 to Dec 6 02:45), with CPU, RSS and heartbeat age sampled every 5 s.
+- `logs/export/20261206-024605/`: the stored 48 h minute history (`history.csv`) and the services' journal since boot, which includes 10 daemon kill rounds run just before the soak.
+- `logs/export/20261206-192224/`: a second history export, 17 h later.
+- `logs/latency/20261204-021401/`, `logs/faults/20261204-020939/`, `logs/mechD/` and `logs/mechE/20261204-023542/`: the experiment reports, all run on Dec 4 before the soak.
+- `logs/daemon/cycles.csv`: the daemon's timing line for every cycle, from Dec 4 to Dec 7.
 
-## 0. Before you start
-
-Build everything once:
-
-```
-make && make test && make tools
-```
-
-Run the steps in this order. The soak goes last, because the other experiments stop or kill the daemon and would spoil it.
-
-| # | Step | Takes | Service state |
-| --- | --- | --- | --- |
-| 1 | Fault injection (§4) | ~10 min | **stopped** |
-| 2 | Latency, idle vs loaded (§1) | ~22 min | running |
-| 3 | Mechanism D: write policies and crash rounds (§5) | ~5 min | either |
-| 4 | Mechanism D: real power cuts (§5) | ~5 min per cut | either |
-| 5 | Mechanism E: kill rounds (§6) | ~10 min | running |
-| 6 | 48 h soak: resources and domain metric (§2, §3) | 48 h | running, untouched |
-| 7 | Snapshot of stored data (§3) | seconds | running |
-
-## Words you will need
-
-| Word | Plain meaning |
-| --- | --- |
-| **Distribution** | All the measurements, not just their average. The average hides the rare slow case, and the rare slow case is what breaks a real-time system. |
-| **p50 (median, "typical")** | Half the measurements were faster than this. |
-| **p99 ("bad case")** | 99 % were faster than this, so 1 in 100 was slower. |
-| **Worst** | The single slowest measurement. One unlucky event can set it, so report it but don't build arguments on it alone. |
-| **µs / ms** | Microsecond (a millionth of a second) / millisecond (a thousandth). 1 000 µs = 1 ms; 100 000 µs = 100 ms = 0.1 s. |
-| **CDF plot** | A curve that rises from 0 to 1. At any x it shows the fraction of measurements at or below x. A curve further left is faster; a long flat tail to the right means rare slow cases. |
-| **Jitter** | How late the daemon wakes up compared with when its timer said it should. |
-| **CPU %** | The share of one processor core a program used. 1 % means it was busy 1 % of the time. |
-| **RSS** | The memory (RAM) a process is actually holding, in kB. If it keeps rising over hours, the program is leaking memory. |
-| **fsync / fdatasync** | Telling the OS "put this on the SD card now, and don't return until it's there". Slow, but it is the only way to be sure data survives a power cut. |
-| **Torn record** | A record that was half-written when the power went out. A checksum (CRC) catches it, so it is skipped instead of being read as garbage. |
-| **Atomic rename** | Write a new file beside the old one, then swap the name over in one step. After a crash you have either the old file or the new one, never a mix. |
-| **SIGKILL (kill -9)** | Ending a process instantly, with no chance to clean up. It is the closest software gets to a crash. |
-| **systemd** | The Linux service manager. It starts the daemon at boot and restarts it if it dies. |
-| **Heartbeat** | A file the daemon touches every second. If it stops being touched, the daemon is stuck even though the process still exists. |
-
-## The daemon's own measurements: `logs/daemon/cycles.csv`
-
-Once a second the daemon (`enkakumond`) wakes, reads the sensors, updates the pet, sends a line to clients and touches the heartbeat. That is one **cycle**. Every cycle adds one line to `logs/daemon/cycles.csv`:
-
-| Column | Meaning |
-| --- | --- |
-| `unix_ms` | When the cycle ran (milliseconds since 1970). |
-| `missed` | Seconds skipped just before this one because the daemon was too late (normally 0). |
-| `jitter_us` | Timer said "now" → the daemon actually started. |
-| `detect_us` | Timer said "now" → all sensors have been read. This is **event → detection**. |
-| `total_us` | The whole cycle. The design's budget is 100 000 µs (0.1 s). |
-| `store_us` | Time to write one history record to the SD card and sync it. This is **sample → storage**. Empty on most lines, because a record is written once a minute. |
-| `co2_ok` … `db_ok` | 1 if that sensor gave a valid reading this second, 0 if not. |
-
-The latency and soak scripts summarise this file for you, so you never need to read it by hand.
+The tools that produce these files are in `tools/`. The columns of `cycles.csv` are `unix_ms, missed, jitter_us, detect_us, total_us, store_us, co2_ok, voc_ok, light_ok, motion_ok, db_ok`. Here, *detect* is the time from the scheduled tick to all sensors read, and *store* is one history write plus `fdatasync`.
 
 ---
 
 ## 1. Latency: idle vs loaded CPU
 
-**Why it matters.** The product's main promise (R1) is that it monitors several sensors *consistently*, once a second. If other programs can delay the sensor reading, the data is no longer evenly spaced, and the VOC algorithm, which expects exactly 1 Hz, gets less accurate. Measuring both with the CPU idle and with the CPU fully busy shows whether the design's choices (a separate process for the UI, an absolute timer) actually protect the timing.
+**Claim (DESIGN §1):** each 1 s cycle finishes within 100 ms, and an absolute `timerfd` keeps the SGP40 fed at exactly 1 Hz, even when the CPU is busy. The process split keeps UI work off the sensing path.
 
-**Run** (with the service running):
+**Method:** `tools/exp_latency.sh` runs 600 s idle, then 600 s with one busy loop per core at default priority. The daemon's own `cycles.csv` gives *event → detection* (`detect_us`), the timer jitter within it, *sample → storage* (`store_us`, one sample a minute) and the whole cycle (`total_us`).
 
-```
-tools/exp_latency.sh          # 600 s idle, then 600 s with every core busy
-```
+All times are in ms.
 
-**Result:** `logs/latency/<time>/report.md`, plus `cdf-detect.svg` and the raw rows `idle.csv` / `loaded.csv`.
+| Phase (cycles) | event → detection p50 / p99 / max | timer jitter p50 / p99 / max | whole cycle p50 / p99 / max | sample → storage p50 / p99 / max | over 100 ms |
+| --- | --- | --- | --- | --- | --- |
+| Idle (600) | 40.0 / 45.7 / 46.7 | 0.06 / 0.12 / 0.15 | 40.1 / 47.5 / 54.1 | 1.3 / 4.4 / 4.4 (n = 10) | 0 |
+| Loaded (600) | 36.8 / 43.3 / 45.2 | 0.05 / 0.06 / 0.10 | 36.9 / 48.3 / 54.9 | 1.2 / 4.4 / 4.4 (n = 10) | 0 |
+| 48 h soak (172 797) | 36.7 / 43.2 / 48.4 | 0.04 / 0.12 / 6.1 | 36.8 / 47.6 / 87.1 | 1.2 / 5.5 / 15.9 (n = 2880) | 0 |
 
-**How to read it.** There is one table per phase:
+![event to detection CDF, idle vs loaded](../logs/latency/20261204-021401/cdf-detect.svg)
 
-- **event → detection**: the main number. It is mostly the time the I2C sensors take to answer, so it sits close to a fixed value.
-- **of which timer jitter**: the part caused by the OS waking the daemon late. This is the part that load should affect.
-- **sample → storage**: the SD card write. There are only about 10 samples per phase (one a minute), so treat its p99 with caution.
-- **whole cycle**: compare it with the 100 000 µs budget. The line underneath counts any cycles over budget and any skipped seconds.
+- Every cycle in all three runs finished within the 100 ms budget, with 0 skipped seconds. The worst cycle in 48 h took 87 ms.
+- Detection time is almost entirely the I2C transactions (about 37–40 ms). Timer jitter is well under 1 ms, so the absolute `timerfd` schedule holds.
+- CPU load did not slow detection: the loaded p50 was about 3 ms *faster* than idle.
+- The idle and loaded storage rows have only 10 samples each. The soak's 2880 samples give a more trustworthy p99 (5.5 ms).
 
-In the CDF plot, the two curves sitting on top of each other means load made no difference. An orange (loaded) curve with a tail to the right means load caused occasional delays.
+Load making cycles slightly faster is one item that remains somewhat confusing. One possibility is that the CPU frequency governor is holding the clock at maximum under load, so I2C sensor chain handling runs faster.
 
-**How to discuss it.**
+---
 
-- *If loaded ≈ idle:* "Detection latency is dominated by the fixed I2C transaction time. CPU load adds only scheduling jitter, which stays well inside the 100 ms budget, so the 1 Hz cadence holds under load."
-- *If loaded is clearly worse:* say how much the p99 grew, and that the daemon runs at default priority. Real-time priority (`SCHED_FIFO`) is the standard fix and was outside this project's chosen mechanisms. A slower p99 that is still under budget is still a pass; say so.
-- Always mention that you report p50 and p99, not the mean, because the rare slow cycle is what matters.
+## 2. Resource footprint
 
-## 2. Resource footprint: CPU and RSS per process
+**Method:** `tools/soak.sh 48` sampled each service's CPU (% of one core) and RSS every 5 s for 48 h. Steady state excludes the first 10 minutes.
 
-**Why it matters.** The Pi Zero 2 W is a very small computer, and the device is meant to run unattended for days (R3). Two things can quietly ruin that:
+| Process | CPU p50 / p99 / max | RSS p50 / p99 / max | RSS growth after warm-up |
+| --- | --- | --- | --- |
+| `enkakumond` (C) | 1.73 / 2.50 / 2.70 % | 3172 / 3172 / 3172 kB | +8 kB (3164 → 3172) |
+| `enkakumon-ui` (Python) | 1.54 / 5.20 / 10.35 % | 38 912 / 41 420 / 41 436 kB | −4584 kB (41 304 → 36 720) |
 
-- a process that uses too much CPU, which drains a battery and slows everything else;
-- a process whose memory grows forever (a leak), which eventually gets it killed.
+| | |
+| --- | --- |
+| ![daemon CPU](../logs/soak/20261204-024554/daemon-cpu.svg) | ![daemon RSS](../logs/soak/20261204-024554/daemon-rss.svg) |
+| ![UI CPU](../logs/soak/20261204-024554/ui-cpu.svg) | ![UI RSS](../logs/soak/20261204-024554/ui-rss.svg) |
 
-Splitting the product into two processes (Mechanism E) also lets you show each process's cost separately.
+- Both processes stayed far below their targets (daemon < 5 %, UI < 30 %).
+- The daemon's memory was flat: one 8 kB page was added early on, and nothing after that. Its 3 MB RSS holds the whole 48 h history in RAM (2880 × 64 B).
+- The UI uses about 12× the daemon's memory. Its RSS wanders by a few MB, which looks like Python allocator noise rather than a leak, since it ended lower than it started.
+- The soak's `events.log` recorded **no restarts and no stale heartbeat**.
 
-**Run** (start it and leave the Pi alone for 48 h):
+Note: some heartbeat-age samples are slightly negative (as low as −21 ms). The file's mtime and the sampler's clock reading are not taken atomically, so these are an artifact of measurement, not a fault.
 
-```
-nohup tools/soak.sh 48 > /dev/null 2>&1 &
-```
+The CPU spikes visible on the above `enkakumon-ui` graph were times when Gideon turned on the device and checked its data collection, usually only for about a minute at a time. In sleep mode, nothing is drawn, so the UI's CPU usage is minimal and remains fairly constant. When actively using the device it has to animate many different UI features, spiking CPU usage.
 
-Every 5 s it records CPU and RSS for both services and the heartbeat's age. It writes the report when it finishes. You can also make a report part-way through with `tools/soak-report.sh logs/soak/<time>`.
+Though the device does not yet run on battery power, this could potentially be a concern if it were. It is possible that reaching a 48-hour runtime would not be possible with the high CPU usage that active interaction incurs.
 
-**Result:** in `logs/soak/<time>/`:
-
-- `summary.md`;
-- four plots: `daemon-rss.svg`, `daemon-cpu.svg`, `ui-rss.svg`, `ui-cpu.svg`;
-- the raw series `resources.csv`;
-- `events.log`, which lists restarts and stale heartbeats (normally empty apart from the start and end lines).
-
-**How to read it.**
-
-- **CPU rows:** compare the p50 ("steady state") with the design targets: daemon < 5 % of one core, UI < 30 %. The first 10 minutes are left out as warm-up.
-- **RSS rows and "Memory growth after warm-up":** a few kB of change is normal noise. Steady growth over the whole soak is a leak.
-- **The RSS plots:** a flat line is healthy, and a line that keeps climbing is a leak.
-- **Heartbeat age:** it should stay below 1 000–2 000 ms. Anything over 5 000 ms is logged as an event and means the daemon was stuck.
-
-**How to discuss it.** Give the steady-state p50 CPU and RSS for each process, then the growth figure. For example: "the C daemon uses about X % of one core and Y kB; the Python UI costs about N times more, which is exactly why the time-critical work was kept out of it." If the UI's memory grows, say so honestly. The UI is Python and holds no graded mechanism, and the daemon is unaffected because it is a separate process. That is the point of Mechanism E.
+---
 
 ## 3. Domain metric: sustained sample rate with drop accounting
 
-**Why it matters.** This product lives or dies by **collecting a reading every second, from every sensor, for days**. A pet that reacts to the environment, and the 48-hour graphs, are only as good as that record. So the domain metric is: of all the seconds in the soak, how many produced a sample? And for each sensor, how many of those samples were valid?
+The product lives or dies by taking **a reading every second, from every sensor, for days**. Both the pet's health and the 48 h graphs depend on that record.
 
-**Run:** nothing extra. It comes from the soak (§2), which reads `cycles.csv` for the soak's time window. To also keep a readable copy of what the product *stored*, run this after the soak:
+| Measure (48 h soak) | Value |
+| --- | ---: |
+| Seconds in the soak | 172 797 |
+| Samples taken | 172 797 (**100 %**) |
+| Skipped seconds (daemon alive but late) | 0 |
+| Missing seconds (no sample) | 0 |
+| Valid CO2 / VOC / light / motion / sound readings | 100.00 % each |
 
-```
-tools/collect.sh
-```
+**What was stored:** `histdump` on the exported `history.bin` reported 2880 valid records, 0 torn, 0 empty slots, and 0 time skips. All **2880 of 2880 minutes had a full 60 samples**, and the second export 17 h later reported the same. The stored record therefore matches the live one.
 
-**Result:**
+**What was measured:** over the soak, CO2 ranged 406–1429 ppm (median 522), temperature 23.9–28.1 °C, VOC index 52–499 (median 116), and sound 48.6–70.0 dB. Health fell as low as 8 (Dec 5 03:52) and recovered to 100. It changed only in ±1 steps (160 down, 160 up), so no surprise was completed or failed during the soak. The light level never fell below the sleep threshold, so the pet never slept.
 
-- the **"Sample rate and drops"** table in the soak's `summary.md`;
-- from `collect.sh`, in `logs/export/<time>/`:
-  - `history.csv`: the stored 48 h minute history, one row per minute;
-  - `history.txt`: a one-line summary of that history;
-  - `journal.log`: both services' log lines.
+The soak's own `summary.md` reports 172 788 samples (99.995 %) and 9 missing seconds. Those 9 seconds are a reporting artifact. The daemon flushes `cycles.csv` once a minute, and the report was written the moment the soak ended, before the final seconds had been flushed. The complete `cycles.csv` copied afterwards has every second of the window, with no gaps in `unix_ms`.
 
-**How to read it.**
+Events were turned off for this run, since they're mostly an extra feature for user interaction and not integral to the actually useful environmental data collection. Pet health fell quite low, however, and this is mostly due to unusually high VOC on one day of the soak, likely caused by some activity in Gideon's apartment (though he's honestly not quite sure what that might have been).
 
-- **Samples taken:** the percentage of seconds that produced a sample. Close to 100 % is the goal.
-- **Skipped seconds:** the daemon was alive but too late. Each skip is also logged as `missed N timer ticks`.
-- **Missing seconds:** the daemon was not running at all (a restart or a crash). Compare this with the restarts in `events.log`.
-- **Valid … readings:** per-sensor reliability. VOC is always slightly below 100 %, because the sensor's algorithm reports nothing for its first 45 s after every start. That is expected; say so.
-- **`history.txt`:**
-  - *N valid records, 0 torn*: what was stored is intact.
-  - *time skips*: the device was off.
-  - *minutes with a full 60 samples*: storage-side proof of the same sample rate.
-
-**How to discuss it.** "Over 48 h the daemon took X % of the expected samples. The Y missing seconds are all explained by Z (restarts / test kills), and no sensor was invalid for longer than its retry period." Every drop is *accounted for*, which is the point: you can say why each one happened. Unexplained drops belong in the limitations section.
+---
 
 ## 4. Fault injection
 
-**Why it matters.** The design document (§3) promises what happens when each part fails: a sensor unplugged, a corrupt file, a stuck client, a crash. This step proves each promise by causing the failure on purpose and keeping the log line that shows the system noticed it and coped. Examiners want *evidence*, not claims.
+`tools/faultinject.sh` runs each failure from DESIGN §3 against a test daemon and records what was injected, what was expected, what was observed, and the log excerpt.
 
-**Run:**
+**Result: 19 of 19 cases passed** (`logs/faults/20261204-020939/report.md`; each case's full log is in `cases/`). The daemon was stopped for this run, which is the clean stop at 02:09:38 in the journal.
 
-```
-sudo systemctl stop enkakumon        # the test daemon needs the microphone
-tools/faultinject.sh
-sudo systemctl start enkakumon
-```
+| Case | DESIGN §3 row | Injected | Observed | Verdict |
+| --- | --- | --- | --- | --- |
+| A1, A2 | Config | Bad value; missing file | Exit 1 with file, line and key (`test.conf:68: bad value for RETRY_S: 'x'`); `cannot open` | PASS |
+| A3 | Heartbeat | Heartbeat path not writable | Exit 2 with a heartbeat log line | PASS |
+| A4, A5 | Socket path | Second daemon; path is a regular file | Second daemon exits 2, first keeps running; exit 2 and the file is left intact | PASS |
+| A6 | Daemon crash | SIGKILL, then restart | `previous run ended uncleanly`; client receives lines again | PASS |
+| A7 | Clean stop | SIGTERM | Exit 0, `clean_exit=1`, socket removed | PASS |
+| A8 | I2C bus missing | `I2C_DEV = /dev/i2c-99` | Keeps running; I2C values `--`; one log line in 2 retries; `db` still read | PASS |
+| A9 | Mic missing | `MIC_NAME = no-such-card` | Keeps running; `db` `--`; one log line; I2C values unaffected | PASS |
+| A10 | Cycle overrun | SIGSTOP 3 s | `missed 2 timer ticks`; still running | PASS |
+| A11 | Stuck main loop | SIGSTOP 8 s | Heartbeat 7.6 s old while stopped; 0.6 s old 2 s after resuming | PASS |
+| A12 | Slow IPC client | A client that floods history requests and never reads | Dropped (`send would block`); the healthy client's largest gap was 1003 ms | PASS |
+| A13 | Too many clients | `MAX_CLIENTS = 1` | Refusal logged; first client 8 lines, second 0 | PASS |
+| A14, A15 | Pet state | Corrupt file; save into a missing directory | `corrupt, starting a new pet`, file rewritten; keeps running, save failure logged | PASS |
+| A16–A18 | History | Torn record; truncated file; missing directory | `skipped 1 torn record(s)`; recreated at 184 320 B; `history kept in RAM` | PASS |
+| A20 | SGP40 warm-up | Cold start | First `voc` after 47 s | PASS |
 
-Leave out `--manual`. It adds two cases, M1 and M2, that have you pull and reconnect the sensor cable and the microphone wiring while the Pi is on. On the bare board this once took the SD card offline (I/O errors until a power cycle; a supply dip is suspected). The report lists both cases under "Not injected" with that reason.
-
-**Result:** `logs/faults/<time>/report.md`, with each case's full log in `cases/<ID>.log`.
-
-**How to read it.**
-
-- The top line gives "N of M cases passed".
-- The table maps each case to a row of the design's failure table.
-- Each case then has its own section with four parts: **Injected** (what was done), **Expected** (what the design doc promised), **Observed** (what actually happened) and the log excerpt.
-- Lines with `# harness:` are the test script's own actions. Every other line is the daemon's own output, timestamped.
-- The "Not injected" list says honestly which failures were not tested, and why.
-
-**How to discuss it.** Pick three or four cases that matter most and paste their excerpts:
-
-- **A6** (crash, then restart detects it);
-- **A12** (a stuck client is dropped without delaying anyone else);
-- **A16** (a torn record is skipped);
-- **A11** (a wedged daemon is caught by the heartbeat, even though its process still exists).
-
-For each, say what you injected, what the system did, and point at the log line. If a case FAILs, don't hide it. Say what was expected, what happened instead, and whether it is a bug or a wrong expectation. Then list it under limitations.
-
-## 5. Mechanism D: custom storage layer
-
-**Why it matters.** The memo's biggest risk (R4) is *the battery dying*. Power can vanish in the middle of a write. The storage layer makes two choices to survive that:
-
-- **History:** each minute's record is written and immediately synced to the SD card, with a checksum so a half-written record is detected.
-- **Pet state:** saved by writing a new file and atomically renaming it over the old one.
-
-These experiments show that the choices are *worth their cost* (comparison) and that they *actually work* (crash and power cut).
-
-### 5a. Write batching and fsync discipline (comparison)
+**Excerpts** (`# harness:` lines are the test script's actions; all other lines are the daemon's):
 
 ```
-tools/exp_d.sh policies
+A11  wedged daemon caught by the heartbeat
+02:11:40.680 # harness: SIGSTOP
+02:11:48.209 # harness: heartbeat age while stopped: 7602 ms
+02:11:48.217 # harness: SIGCONT
+02:11:48.225 enkakumond: missed 6 timer ticks
+02:11:50.246 # harness: heartbeat age 2 s after SIGCONT: 635 ms
+
+A12  stalled client dropped without delaying the healthy one
+02:12:29.244 enkakumond: ipc: dropped client in slot 1: send would block (slow reader)
+02:12:29.244 # harness: probe stall: dropped by the daemon after 35916 ms
+02:12:32.280 # harness: healthy client: 41 lines, largest gap 1003 ms
+
+A16  torn history record detected and skipped
+02:12:55.403 # harness: flipped byte 20 of slot 0
+02:12:55.419 # harness: start enkakumond  test.conf
+02:12:55.439 enkakumond: history: skipped 1 torn record(s) (power loss?)
+02:12:55.447 enkakumond: running (conf .../test.conf, socket .../sock)
 ```
 
-**Result:** `logs/mechD/<time>-policies/policies.md`. It compares five ways of writing the same data on this SD card:
+In A12, the stalled client was dropped only after 36 s. A send blocks only once the socket's kernel buffer is full, and that takes a while to fill. Meanwhile the healthy client never waited more than 1003 ms for a line, so the delay cost the daemon nothing.
 
-| Policy | What it is |
-| --- | --- |
-| history: sync every record **(built)** | write, then wait for the SD card, each minute |
-| history: sync every 60 records | batch: wait for the card only once an hour |
-| history: never sync | leave it to the OS, which writes out within about 30 s |
-| pet: temp + fsync + rename **(built)** | atomic save |
-| pet: overwrite in place | just rewrite the file |
+**Not injected:** SCD40 CRC errors, a hung I2C bus, mic overruns, SD corruption, and UI-side faults. An earlier run (`logs/faults/20261204-015459/`) included the manual case M1, pulling and reconnecting the I2C cable mid-run. It ended with the SD card offline: `cases/M1.log` shows the I2C values as `--`, then ends in null bytes where the card stopped accepting writes (see §6).
 
-**How to read it.** The p50/p99/worst columns give how long one write takes. The last column, "A power cut can lose", gives the price of each policy:
+---
 
-- Syncing every record is slower per write, but a cut loses at most the record being written.
-- Batching can lose up to an hour; never syncing, about the last 30 s.
-- Overwriting the pet file can leave it empty or stale.
+## 5. Mechanism experiments
 
-**How to discuss it.** "Syncing every record costs about X ms once a minute. That is a tiny fraction of a minute, so the speed gained by batching buys nothing this product needs, while it would put up to an hour of history at risk. At one write a minute, durability is almost free." For the pet: overwriting in place is faster, but a cut mid-write can leave a corrupt file and the pet would be reset, which is exactly the experience the UX doc forbids.
+### Mechanism E: multi-process architecture (kill recovery)
 
-### 5b. Recovery after a crash mid-write
+**Method:** `tools/exp_e.sh` sent SIGKILL to the installed daemon (`systemctl kill -s KILL`) 10 times, 20–70 s apart (Dec 4 02:36–02:44). A C test client and the UI stayed connected throughout. The report is in `logs/mechE/20261204-023542/`; the UI's reconnect times come from the journal.
 
-```
-tools/exp_d.sh crash          # 50 rounds
-```
+| kill → … (10 rounds) | p50 | worst |
+| --- | --- | --- |
+| systemd restarted the daemon | 2.24 s | 2.26 s |
+| test client receives data again | 3.27 s | 3.31 s |
+| UI reconnected (journal) | 4.15 s | 4.18 s |
+| seconds of data missed | 3 | 3 |
+| pet health before → after | 100 → 100 in all 10 rounds | |
 
-**Result:** `logs/mechD/<time>-crash/crash.md`. A writer is killed instantly at random moments, then the files are checked. The line "**N of M rounds passed; T torn record(s)**" is the headline, followed by one row per round.
-
-### 5c. Recovery after a real power cut
-
-From **another computer**, start a writer on the Pi and watch its acknowledgements ("ack N" = record N is safely on the card):
+The restart logged `previous run ended uncleanly` 10 times out of 10, and the UI process (PID 562) stayed up through all 10 kills. One round from the journal:
 
 ```
-ssh pi 'cd ~/enkakumon && tools/exp_d.sh powercut-write' | tee acks.txt
+02:36:16.504 systemd: enkakumon.service: Sent signal SIGKILL to main process 4643 (enkakumond)
+02:36:16.506 python[562]: enkakumon-ui: daemon disconnected
+02:36:16.511 systemd: enkakumon.service: Main process exited, code=killed, status=9/KILL
+02:36:18.554 systemd: enkakumon.service: Scheduled restart job, restart counter is at 1.
+02:36:18.612 enkakumond[4999]: enkakumond: previous run ended uncleanly (crash, kill or power loss)
+02:36:18.630 enkakumond[4999]: enkakumond: running (conf ..., socket /tmp/enkakumon.sock)
+02:36:20.647 python[562]: enkakumon-ui: connected to /tmp/enkakumon.sock
 ```
 
-Pull the Pi's power cable while it is printing. Plug it back in, then on the Pi:
+**Conclusion:** the restart time is almost entirely systemd's deliberate `RestartSec=2`, and the daemon itself is ready about 70 ms after exec. A client that reconnects promptly loses 3 s of data. The UI waits up to its 2 s reconnect interval, so a crash costs it about 4 s, while the display stays up and shows "daemon offline". The pet's state came back from disk intact every time. In a single-process design, the same crash would have taken the screen down with it.
 
-```
-tools/exp_d.sh powercut-verify $(tail -n 1 acks.txt | awk '{ print $2 }')
-```
+Though it might be arguable that `RestartSec` or the UI's retry interval should be shorter, nothing is meaningfully lost in terms of timing. The minute being averaged, the step count, the VOC warm-up, etc. do not create concerns in terms of timing either. Especially from the user's perspective, the device is always quick to respond to input, and data collection remains constant and up-to-date.
 
-Repeat about 20 times. Each cut adds a row to `logs/mechD/powercut.csv`, with columns `last_ack, highest_on_disk, torn, missing, pet_ok, verdict`.
+### Mechanism D: custom storage layer
 
-**How to read it.**
+**5a. Write policy comparison** (`tools/exp_d.sh policies`, `logs/mechD/20261204-023512-policies/`). Each policy made 600 saves of the same data on this SD card.
 
-- **PASS** means nothing the writer *acknowledged* was lost, and the pet file still loads.
-- **`torn`** may be 1. The record being written at the moment of the cut is allowed to be torn, as long as it is detected and skipped.
-- **`missing`** must be 0.
+| Policy | Time per save p50 / p99 / max | A power cut can lose |
+| --- | --- | --- |
+| History: `fdatasync` every record **(built)** | 0.73 / 4.1 / 46.2 ms | The record being written |
+| History: sync every 60 records | 0.006 / 3.3 / 6.5 ms | Up to 60 records (1 h) |
+| History: never sync | 0.006 / 0.016 / 0.063 ms | About 30 s (kernel writeback) |
+| Pet: temp + `fsync` + `rename` **(built)** | 9.8 / 12.7 / 39.5 ms | Nothing; the old file survives |
+| Pet: overwrite in place, no sync | 0.83 / 4.2 / 4.4 ms | The whole pet (file empty or stale) |
 
-**How to discuss 5b and 5c together.** "In N crashes and M real power cuts, no acknowledged record was ever lost and the pet file always loaded. At most one record per cut was torn, and the checksum caught it every time." That sentence closes the loop on R4. If a round failed, show its row and explain it. A failure here is a real finding about the SD card or the code, and it is worth more than a perfect table.
+The built policies are 100–1000× slower per save than the unsafe ones. That still comes to about 1 ms a minute for history and about 10 ms a minute for the pet, so the absolute cost is negligible. The 46 ms worst case still fits inside the 100 ms cycle budget, and the 48 h soak's worst real history write was 15.9 ms (§1).
 
-## 6. Mechanism E: multi-process architecture
+**5b. Crash mid-write** (`exp_d.sh crash`, `logs/mechD/20261204-023519-crash/`): a writer using the daemon's save code was SIGKILLed at a random moment, 29–990 ms into each round. **50 of 50 rounds passed, with 0 torn records.** Every confirmed save was on disk, and `pet.state` loaded every time.
 
-**Why it matters.** The product is split into separate processes: the C daemon does the sensing, the Python UI draws, and systemd supervises both. The claim is that when one part dies, the rest *degrades* (shows an outage) instead of collapsing, the failure is *logged*, and the system *recovers* by itself. This experiment kills the daemon at random moments to test that claim.
+**5c. Real power cuts** (`exp_d.sh powercut-*`): not run; there is no `powercut.csv` (see §6).
 
-**Run** (service running; asks for your sudo password once):
+**Supporting evidence from the soak:** across 2880 records, each written and synced once a minute for 48 h, the history had 0 torn records and 0 lost minutes. The 10 SIGKILLs of the live daemon left `pet.state` loadable every time, with health unchanged (Mechanism E above).
 
-```
-tools/exp_e.sh            # 10 kills, 20-60 s apart
-```
+Per-record sync cost is negligible at one per minute. Additionally, in the final version, no logs were lost when powering off (though issues with this existed at times during implementation).
 
-**Result:** `logs/mechE/<time>/report.md` and `rounds.csv`, plus the journal around each kill in `journal/round-N.log`.
+---
 
-**How to read it.**
+## 6. Limitations
 
-- **kill → systemd restarted it:** how fast supervision brought the daemon back. The target is under 3 s; systemd waits 2 s on purpose.
-- **kill → client gets data again:** the outage as seen by a program using the daemon. This is what the UI experiences.
-- **seconds of data missed:** the gap in the 1 Hz record.
-- **Pet health before → after:** whether the pet's state survived. It should be equal, or differ by at most one step.
-- **Unclean exit logged:** whether the restarted daemon noticed and logged that the last run did not end cleanly. It should say *yes* every time.
-- **The journal excerpt:** the full story in the system's own words. `Main process exited, code=killed`, then `Scheduled restart job`, then `previous run ended uncleanly`.
+**From the build (DESIGN §5):**
 
-**How to discuss it.** "Killing the sensing process at random cost about X s of data each time. The UI stayed up and showed 'daemon offline', systemd restarted the daemon in Y ms, the restart logged the crash, and the pet's state was preserved from disk." Mention what is lost by design: up to one minute of history being averaged, the step counter, and the VOC warm-up. Then contrast with a single-process design, where the same crash would also have taken down the screen. Fault cases A12 and A13 (§4) are the second half of the isolation story. A stuck or extra client cannot delay the daemon or other clients.
+- **No battery.** The device ran on USB power, so battery life and portability (R3) are not measured. Battery death was approximated by crash tests rather than recorded power cuts (§5, Mechanism D), and the 48 h battery target is unverified. This could probably be solved by using a USB fuel gauge to select a suitable battery, though some initial research showed that a battery pack suitable for powering the Pi may be rather too large.
+- **Consumer microSD.** The CRC and atomic rename protect the app's files, but not the filesystem or the card's controller. Manual fault injection (unplugging the I2C chain, for example) caused a power surge that briefly killed the microSD, something that is impossible to solve with software alone.
+- **No RTC.** The clock can jump after an offline power cut, so history is ordered by sequence number and its timestamps are approximate. Sometimes, gaps show up in the graphs in UI.
+- **Uncalibrated sensors.** `db` is relative loudness (`DB_OFFSET` comes from the datasheet), and light is a raw count. Sensor accuracy against ground truth was not measured, so the pet's thresholds are not validated against real hazard levels. Sometimes the pet measures hazardous levels of VOC or CO2 and it's hard to figure out exactly why, even if it can be fun to guess.
+- **Bare boards.** Pi heat can bias temperature and RH. Temperature read 24–28 °C indoors, and `TEMP_OFFSET_C` is 0. Despite this, general trends in local temperature changes are still visible.
 
-## 7. Limitations
+**From the measurements:**
 
-State these plainly. They come from the design's constraints (DESIGN §5) and from how the measurements were taken.
-
-**From the build (DESIGN §5)**
-
-- **No battery.** The device runs on USB power. Battery life and portability (R3) are not measured. Battery death was *simulated* by pulling the plug (§5c).
-- **Consumer microSD.** There is no power-loss protection. The checksum and atomic rename protect the app's files, but not the filesystem or the card's own controller.
-- **No real-time clock.** After an offline power cut the clock can jump. History is ordered by sequence number for this reason, and its timestamps are approximate.
-- **Uncalibrated sensors.** Sound (`db`) is relative loudness until calibrated against a meter. Light is a raw count, not lux. UV and pressure sensors are not in the build.
-- **Bare boards.** There is no enclosure yet. Pi heat can bias the CO₂ sensor's temperature and humidity readings.
-
-**From the measurements**
-
-- **Latency is measured inside the daemon.** "Event → detection" runs from the scheduled tick to the sensors being read, measured on the daemon's own clock. It is not from a physical event (like a clap) to the screen. The Python UI's own delay is not measured.
-- **Few storage samples.** "Sample → storage" has only one sample per minute. Its p99 rests on few points.
-- **Default scheduling only.** Load was one busy loop per core at the daemon's priority. Heavier or I/O-bound load, and real-time priority, were not tried.
-- **Coarse soak sampling.** CPU and RSS are sampled every 5 s. Short spikes between samples are not seen.
-- **Logs can lose their tail.** `cycles.csv` is flushed once a minute and the system journal every 5 min. A power cut can lose that much of the *logs*, which is why unclean shutdowns are detected from `pet.state` instead.
-- **Faults not injected:** SCD40 checksum errors, a hung I2C bus, microphone overruns, SD card corruption, and every UI-side fault (listed in each fault report with the reason).
-- **Hot-plugging is unsafe, so mid-run recovery is untested.** Pulling and reconnecting the sensor cable while the Pi was on took the SD card offline until a power cycle (a supply dip is suspected). The unplug cases (M1, M2) were therefore not run. A8 and A9 show that the daemon keeps running when the I2C bus or the microphone is missing at startup. They do not show that it picks a sensor up again after losing it mid-run.
-- **The power-cut writer is a test program.** It uses the daemon's exact record format and save code, but it is not the running daemon itself.
-
-**How to discuss it.** For each limitation, say what it would take to remove it: a battery and fuel gauge, an industrial SD card, an RTC module, a calibrated reference meter, or an external timing capture. Naming the fix shows you understand the gap rather than hiding it.
+- **Latency is measured inside the daemon.** It runs from the scheduled tick to the sensors being read, not from a physical event to the screen. The UI's own delay is not measured (though it is negligible).
+- **Storage timing has few samples**, one a minute.
+- **Load was CPU-only, at default priority.** I/O-bound load and real-time scheduling were not tried.
+- **The soak samples every 5 s**, so shorter CPU spikes are missed.
+- **The soak saw a narrow range of conditions:** one room, the device never moved (0 steps), and it was never dark enough to sleep. The walk task and sleep were not exercised over the long run.
+- **Logs can lose their tail on a power cut:** up to 1 min of `cycles.csv` and 5 min of journal. This is why unclean exits are detected from `pet.state`.
+- **Faults not injected:** SCD40 CRC errors, a hung I2C bus, mic overruns, SD corruption, and UI-side faults. 
+- **Hot-plugging is unsafe:** pulling the sensor cable while the Pi was on took the SD card offline until a power cycle, so recovery from losing a sensor mid-run is untested. Only a sensor missing at startup is covered (A8, A9).
+- **No recorded power-cut experiment.** Durability is shown by SIGKILL (50 writer rounds and 10 kills of the live daemon) and by the soak, not by measured power cuts. A kill leaves the kernel's page cache intact, while a power cut does not. The crash writer is also a test program that uses the daemon's save code, not the running daemon itself.
