@@ -15,34 +15,27 @@ own words near the end of the project; keep notes here as things happen.
 
 ## A bug the agent introduced that I caught, and how
 
-1. **The test (`test_pet.c:438–451`) with the pet asleep:**
 
-* This test sends one reading with `motion = 1.5`, which is above the threshold of `1.0` so the pet wakes up.
-* After the pet wakes up, the code sends 58 seconds of bad air (`CO₂ = 1600`) and checks to see if the health is still 80. If it is at 80, that means the full minute cycle hasn't passed yet.
-* After that, the code sends 4 seconds of bad air (62 in total) and checks to see if the health is 78. One full minute of bad CO₂ should cost −2, but it added an extra counting for the waking call, so health came out to 79.
 
-2. **Why it was 79 and not 78:**
+**How I caught it:**
+When I ran the test suite, the sleeping pet test (`test_pet.c:438–451`) failed with health at 79 instead of 78. I traced the numbers through the run instead of changing the check to make it pass.
 
-* The code woke the pet and reset the minute once when the pet woke up, and then kept going in the call so the waking reading was added to the minute's samples.
-* That reading had `motion` set equal to `1.5`, and the other 61 readings had no motion value (`NAN`), so they weren't counted.
-* After a minute, the motion average was `1.5 ÷ 1 = 1.5`, which is above the activity threshold of `0.5`, so the pet got +1 for activity.
-* `−2 + 1 = −1`, so health was 79.
+**The test with the pet asleep:**
+* Sends one reading with `motion = 1.5` to wake the pet.
+* Sends bad air for a full minute, expecting health to drop from 80 to 78 (-2 for bad air), but it ended at 79.
 
-3. **Where the agent's mistake was:**
+**Why it was 79 and not 78:**
+The waking motion was the only motion sample recorded in that minute, so the average was 1.5, well above the 0.5 threshold, giving the pet an unintended +1 activity bonus (-2 + 1 = -1).
 
-* The comment above that test said that bad air present will cost the pet's health to go down after a minute "whether the waking call itself counts or not".
-* The comment was misleading: the waking call does matter. When my code counted the waking call's motion, the pet earned the +1, which caused the test to fail. The check only passes if the waking call is not counted.
+**Where the agent's mistake was:**
+The test comment claimed health drops "whether the waking call itself counts or not." That was wrong because the waking call did matter, and counting its motion awarded the +1, which made the test fail. Waking up is just the user picking up or shaking the device, not exercise, so it shouldn't count toward activity.
 
-4. **The fix:**
+**The fix:**
+* **My code:** In the wake branch, added `update_mood(p); return;` right after `reset_minute(p);` so the waking call exits before being recorded as a sample.
+* **Test:** The agent clarified the comment to state the waking call is not an activity sample, keeping the `== 78` check.
 
-* **Test:** For the fix, the agent rewrote the comment to say that the waking call is not a sample—its motion must not count as activity—and the check itself (`== 78`) stays the same.
-* **My code:** In the wake branch, I added `update_mood(p); return;` after `reset_minute(p);`. This ends the waking call right at `reset_minute(p)` so nothing from it is counted.
-
-5. **The reasoning behind the rule:**
-
-* Motion that wakes the pet happens when the user picks it up or shakes it. This triggers the wake-up signal, not exercise. If it also counted as activity, every wake-up would give a +1.
-
-- What I learned from this: The bug provided showed me what would happen if the pet's device was adding readings that weren't supposed to added after a certain point has reached. This bug, showed me what the pet was doing and how it added an additional read instead of stopping after the device has collected the data, and the fix showed me what would have happened if the extra count was added. It would have provided an extra reading that wasn't necessary and it would have messed up the data collected for that certain reading once the pet device collected it.
+**What I learned:**
+When a test fails, you shouldn't just tweak the assertion or weaken the check to get green tests. Tracing why the math was off showed me the test was right, and fixing the actual logic kept bad data from sneaking into the minute readings.
 
 ## Notes as we go
 - "Nov 17- 18: wrote all Step 3 rules; tests green."
