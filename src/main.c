@@ -143,6 +143,7 @@ static void cycle(uint64_t ticks)
     for (; d.ipc.taps > 0; d.ipc.taps--)
         pet_tap(&d.pet);
     bool save_now = apply_settings();
+    d.pet.hold = ipc_holding(&d.ipc);
     pet_update(&d.pet, &r, dt);
     struct pet_status ps = {
         .health = d.pet.health,

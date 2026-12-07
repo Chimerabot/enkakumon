@@ -138,6 +138,7 @@ void ipc_accept(struct ipc *p)
         cl->in_len = 0;
         cl->discarding = false;
         cl->history_req = 0;
+        cl->hold = 0;
     }
 }
 
@@ -150,6 +151,15 @@ void ipc_drop(struct ipc *p, int slot)
     if (close(cl->fd) != 0)
         fprintf(stderr, "enkakumond: ipc: close client: %s\n", strerror(errno));
     cl->fd = -1;
+    cl->hold = 0;
+}
+
+bool ipc_holding(const struct ipc *p)
+{
+    for (int i = 0; i < p->max_clients; i++)
+        if (p->clients[i].fd >= 0 && p->clients[i].hold)
+            return true;
+    return false;
 }
 
 /* "<prefix><N>" with lo <= N <= hi: stores N in *out. */
@@ -176,6 +186,7 @@ static void handle_line(struct ipc *p, struct ipc_client *cl, const char *line, 
     if (strcmp(text, "tap") == 0)
         p->taps++;
     parse_cmd(text, "history ", 1, 100000, &cl->history_req);
+    parse_cmd(text, "hold ", 0, 1, &cl->hold);
     parse_cmd(text, "set events ", 0, 1, &p->set.events);
     parse_cmd(text, "set event_min ", 1, 60, &p->set.event_min); /* PET_EVENT_MIN_MAX */
     parse_cmd(text, "set screen_sleep ", 0, 1, &p->set.screen_sleep);

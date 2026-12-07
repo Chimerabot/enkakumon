@@ -190,6 +190,21 @@ static void test_tasks(void)
     run(&p, &r, 1);
     CHECK(p.task != TASK_NONE && p.task_s == (p.task == TASK_TALK ? PET_TALK_S : PET_TASK_S));
 
+    /* hold: the timer waits, then runs on; a running surprise is unaffected */
+    pet_init(&p, &conf);
+    p.task_s = 2;
+    p.hold = true;
+    run(&p, &r, 60);
+    CHECK(p.task == TASK_NONE && p.task_s == 2);
+    p.hold = false;
+    run(&p, &r, 2);
+    CHECK(p.task != TASK_NONE);
+    p = fresh(50);
+    pet_start_task(&p, TASK_WALK);
+    p.hold = true;
+    run(&p, &r, 30);
+    CHECK(p.task == TASK_NONE && p.health == 35);
+
     /* walk: 10 new steps; a count that goes backwards adds nothing */
     p = fresh(50);
     r.steps = 100;

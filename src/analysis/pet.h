@@ -12,7 +12,8 @@
  * Surprises (if settings.events): every event_min to 2 x event_min minutes
  * awake (10-20 by default), one of color, walk, music or talk, equally
  * likely. A task runs for PET_TASK_S. Done in time: +15; not: -15. Talk
- * only shows dialogue for PET_TALK_S, with no health change. Color: the asked channel is >= PET_COLOR_RATIO times
+ * only shows dialogue for PET_TALK_S, with no health change. While hold
+ * is set (a UI is off the Pet screen) the countdown to the next one waits. Color: the asked channel is >= PET_COLOR_RATIO times
  * each other channel. Walk: PET_WALK_STEPS new steps. Music: PET_MUSIC_S
  * seconds at >= PET_MUSIC_DB.
  *
@@ -69,6 +70,7 @@ struct pet {
     double task_s;            /* time left on the task, or until the next one */
     double progress;          /* steps (walk) or loud seconds (music) */
     double last_steps;        /* NAN until the first step count */
+    bool hold;                /* the UI is away from the pet: no new surprise */
 };
 
 void pet_init(struct pet *p, const struct conf *c);

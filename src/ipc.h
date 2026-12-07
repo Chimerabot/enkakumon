@@ -4,14 +4,16 @@
  * Sends never block: a client whose send would block, or is short, is dropped.
  * Clients may send "tap\n", "history <minutes>\n" (answered to that client
  * alone with one history line, see history.h), or a setting:
- * "set events 0|1\n", "set event_min 1..60\n", "set screen_sleep 0|1\n", "set voice 0|1\n".
- * Anything else is ignored.
+ * "set events 0|1\n", "set event_min 1..60\n", "set screen_sleep 0|1\n", "set voice 0|1\n",
+ * or "hold 0|1\n" (1: this client is away from the pet, so no surprise
+ * starts; cleared when it disconnects). Anything else is ignored.
  * Connections beyond MAX_CLIENTS are accepted and closed at once.
  *
  * Acceptance tests (test/test_main.c):
  *   the JSON line matches the contract with all values and with nulls;
  *   "tap\n" is counted, "history N\n" recorded for its client, valid "set"
- *   lines recorded, other input ignored; a closed client is dropped.
+ *   lines recorded, "hold" kept per client and cleared on disconnect, other
+ *   input ignored; a closed client is dropped.
  * On the Pi: socat - UNIX-CONNECT:<SOCKET_PATH> shows one JSON line per second.
  */
 #ifndef ENKAKUMON_IPC_H
@@ -33,6 +35,7 @@ struct ipc_client {
     bool discarding; /* current input line overflowed; skip to newline */
     char in[IPC_LINE_MAX];
     int history_req; /* minutes asked for by "history <minutes>", 0 if none */
+    int hold;        /* 1 after "hold 1" */
 };
 
 /* Settings asked for by "set" lines since the daemon last took them; -1 = none. */
@@ -60,6 +63,8 @@ void ipc_accept(struct ipc *p);
 void ipc_settings_clear(struct ipc *p);
 void ipc_client_input(struct ipc *p, int slot);
 void ipc_drop(struct ipc *p, int slot);
+/* True if any connected client is holding surprises. */
+bool ipc_holding(const struct ipc *p);
 void ipc_publish(struct ipc *p, const char *line, size_t len);
 /* To one client; like publish, a send that would block drops it. */
 void ipc_send(struct ipc *p, int slot, const char *line, size_t len);

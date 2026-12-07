@@ -126,7 +126,7 @@ void pet_update(struct pet *p, const struct readings *r, double dt)
     }
 
     if (p->task == TASK_NONE) {
-        if (p->set.events && (p->task_s -= dt) <= 0) {
+        if (p->set.events && !p->hold && (p->task_s -= dt) <= 0) {
             long k = random() % 4;
             pet_start_task(p, k == 0 ? (enum pet_task)(TASK_RED + random() % 3)
                               : k == 1 ? TASK_WALK : k == 2 ? TASK_MUSIC : TASK_TALK);

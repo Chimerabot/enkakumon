@@ -12,14 +12,17 @@ lines; longer periods are asked of the daemon ("history <minutes>") and
 refreshed each minute. On Pet, a tap is sent to the daemon (it hatches a new
 pet if this one is dead), except on the settings button at the top right.
 A tap on a setting sends "set <name> <value>"; the daemon stores the
-settings and echoes them in every line. Any health change pops up for POPUP_S.
+settings and echoes them in every line. Any health change shows on the
+health bar for HEALTH_FLASH_S. While the UI is off the Pet screen it sends
+"hold 1", so no surprise starts; "hold 0" when it returns.
 
 Surprises: when one starts, a random line is picked from its block of
 assets/dialogue.txt (music, color, walk, then talk while the status icon is
 green, else talk while unwell) and kept until it ends. If the voice setting
 is on, espeak-ng speaks it (SPEECH_* keys); while it speaks, the pet
 alternates with its speaking frame every SPEAK_S. Speech stops when the
-surprise ends or voice is turned off.
+surprise ends or voice is turned off. Any health loss outside a surprise
+shows and speaks a hurt line (the last block) for HEALTH_FLASH_S.
 
 Screen sleep (if the screen_sleep setting is on): after SCREEN_SLEEP_S
 without motion (SCREEN_MOTION_MIN, m/s^2 beyond 1 g) or a tap, the panel is turned
@@ -66,12 +69,13 @@ POLL_S = 0.05       # select timeout = touch polling interval
 GAP_S = 2.5         # a longer silence is recorded as missing samples
 REFRESH_S = 60.0    # history gains one record a minute
 ASK_AGAIN_S = 5.0   # re-ask if a history request got no answer
-POPUP_S = 2.0
+HEALTH_FLASH_S = 5.0
 SCREEN_SLEEP_S = 300.0
 EVENT_MINS = (1, 5, 10)  # the interval setting's choices
 SPEAK_S = 0.5
 DIALOGUE_PATH = os.path.join(ui.ASSETS, "dialogue.txt")
 DIALOGUE = {"music": 0, "red": 1, "green": 1, "blue": 1, "walk": 2, "talk": 3}  # talk: 4 if unwell
+HURT, DIALOGUE_BLOCKS = 5, 6
 
 
 def log(msg):
@@ -202,9 +206,8 @@ def load_dialogue(path):
         return None
     blocks = [[s.strip() for s in b.splitlines() if s.strip()]
               for b in re.split(r"\n\s*\n", text.replace("\r", "").strip())]
-    want = max(DIALOGUE.values()) + 2
-    if len(blocks) != want:
-        log(f"dialogue: {path}: {len(blocks)} blocks, want {want}")
+    if len(blocks) != DIALOGUE_BLOCKS:
+        log(f"dialogue: {path}: {len(blocks)} blocks, want {DIALOGUE_BLOCKS}")
         return None
     return blocks
 
@@ -264,11 +267,13 @@ def main(argv):
     offline_shown = False
     next_connect = 0.0
     last_line_at = None    # kept across reconnects, so outages become gaps
-    popup, popup_until = 0, 0.0
+    change, change_until = 0, 0.0
+    hurt, hurt_until = None, 0.0
+    held = None            # the hold last sent on this connection
     motion_min = conf.get("SCREEN_MOTION_MIN", 0.5)
     screen_on, still_since = True, time.monotonic()
     dialogue = load_dialogue(DIALOGUE_PATH)
-    event, line, event_at, shown_speaking = None, None, 0.0, False
+    event, event_line, speak_at, shown_speaking = None, None, 0.0, False
     voice = Voice(conf)
 
     while not stop:
@@ -292,12 +297,12 @@ def main(argv):
                     log("daemon disconnected")
                     offline_shown = False
                 client.close()
-                connected = False
+                connected, held = False, None
                 next_connect = time.monotonic() + RETRY_S
                 continue
-            for line in lines:
+            for raw in lines:
                 try:
-                    data = json.loads(line)
+                    data = json.loads(raw)
                 except ValueError:
                     continue
                 if not isinstance(data, dict):
@@ -321,23 +326,33 @@ def main(argv):
                 if motion is not None and motion >= motion_min:
                     still_since = now
                 old, new = number(latest.get("health")), number(data.get("health"))
-                if old is not None and new is not None and new != old:
-                    popup, popup_until = new - old, now + POPUP_S
                 latest = data
                 if data.get("task") != event:
-                    event, event_at = data.get("task"), now
-                    line = pick_line(dialogue, event, pet_status(data, conf))
+                    event = data.get("task")
+                    event_line = pick_line(dialogue, event, pet_status(data, conf))
                     voice.stop()
                     if event is not None and data.get("voice") is not False:
-                        voice.say(ui.event_text(event, line))
+                        voice.say(ui.event_text(event, event_line))
+                        speak_at = now
+                if old is not None and new is not None and new != old:
+                    change = (change if now < change_until else 0) + new - old
+                    change_until = now + HEALTH_FLASH_S
+                    if new < old and event is None:
+                        hurt = random.choice(dialogue[HURT]) if dialogue else "ouch"
+                        hurt_until = change_until
+                        if data.get("voice") is not False:
+                            voice.say(hurt)
+                            speak_at = now
                 redraw = True
 
         now = time.monotonic()
-        if popup and now >= popup_until:
-            popup, redraw = 0, True
+        if change and now >= change_until:
+            change, redraw = 0, True
+        if hurt is not None and (now >= hurt_until or event is not None):
+            hurt, redraw = None, True
         if latest.get("voice") is False:
             voice.stop()
-        speaking = voice.speaking() and int((now - event_at) / SPEAK_S) % 2 == 0
+        speaking = voice.speaking() and int((now - speak_at) / SPEAK_S) % 2 == 0
         if side == "pet" and speaking != shown_speaking:
             redraw = True
 
@@ -363,10 +378,10 @@ def main(argv):
                     period = (period + 1) % len(PERIODS)
                 else:
                     screen = (screen + 1) % (len(METRICS) + 1)
-            elif side != "data" and y < ui.TOP_H and x >= ui.STAR_X:
+            elif side != "data" and y < ui.PET_TOP_H and x >= ui.STAR_X:
                 side = "settings" if side == "pet" else "pet"
             elif side == "settings":
-                change = setting_tap((y - ui.TOP_H) // ui.ROW_H, latest)
+                change = setting_tap((y - ui.PET_TOP_H) // ui.ROW_H, latest)
                 if change is not None:
                     key, value = change
                     client.send(f"set {key} {int(value)}\n")
@@ -374,6 +389,10 @@ def main(argv):
             elif side == "pet":
                 client.send("tap\n")
             redraw = True
+
+        if connected and held != (side != "pet"):
+            held = side != "pet"
+            client.send(f"hold {int(held)}\n")
 
         if not screen_on:
             continue
@@ -388,7 +407,8 @@ def main(argv):
             continue
         if side == "pet":
             img = ui.render_pet(number(latest.get("health")), latest.get("state"), latest.get("task"),
-                                pet_status(latest, conf), line, speaking)
+                                pet_status(latest, conf), event_line if event else hurt,
+                                speaking, change)
             shown_speaking = speaking
         elif side == "settings":
             img = ui.render_settings(latest.get("events"), number(latest.get("event_min")),
@@ -409,8 +429,6 @@ def main(argv):
                 values, slots, skips = [], 1, ()  # waiting for the daemon's answer
             img = ui.render_graph(title, color, unit, values, slots, current,
                                   conf[warn_key], label, skips)
-        if popup:
-            ui.draw_popup(img, popup)
         disp.show(img)
 
     voice.stop()

@@ -21,7 +21,8 @@ Acceptance tests (on the Pi):
   above warn, red above 1.5x warn); a line graph with a dashed orange warn
   line, gaps for missing data and dashed grey lines at time skips. "other"
   shows color (with a swatch), proximity, recent steps and light in four
-  quadrants. A health change shows a red or green popup at the top left.
+  quadrants. For HEALTH_FLASH_S after a health change, the Pet health bar
+  shows the change as a green (gain) or red (loss) segment, the rest black.
   get_tap returns one (x, y) in screen pixels per press.
 """
 import os
@@ -31,10 +32,11 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 
 WIDTH, HEIGHT = 240, 320
-TOP_H = 32       # Data: the screen and period buttons; Pet: the settings button
+TOP_H = 32       # Data: the screen and period buttons
+PET_TOP_H = 40   # Pet and Settings: the icon bar
 PERIOD_X = 176   # Data: taps right of this change the period
-STAR_X = 208     # Pet: taps right of this (in the top bar) open or close settings
-ROW_H = 64       # Settings: one row per setting, from TOP_H down
+STAR_X = 200     # Pet: taps right of this (in the icon bar) open or close settings
+ROW_H = 62       # Settings: one row per setting, from PET_TOP_H down
 NAV_Y = 288      # all: the pet / data buttons
 
 BLACK, WHITE, GREY = (0, 0, 0), (255, 255, 255), (110, 110, 110)
@@ -49,7 +51,8 @@ SPEAK_FRAMES = {"idle": 1, "unhealthy": 3}
 SPRITE_SIZE, SPRITE_SCALE, SPRITE_COUNT = 100, 2, 6
 SPRITE_Y = 60
 TEXT_Y, LINE_H, MAX_LINES = 8, 16, 3  # ends at y 56, above SPRITE_Y
-ICON_SIZE, ICON_PAD = 16, 4
+ICON_SIZE, ICON_PAD = 16, 4  # ICON_SIZE: in the sheet and the color swatch
+ICON_PX = 32                 # icons are drawn at 2x
 ICON_SETTINGS, ICON_SETTINGS_OPEN, ICON_STATUS, ICON_EVENT = 0, 1, 2, 5  # status: ICON_STATUS + 0..2
 
 GX0, GX1, GY0, GY1 = 44, 232, 104, 252  # graph area
@@ -85,6 +88,7 @@ def _icon(img, i, x):
     if not _icons:
         sheet = Image.open(os.path.join(ASSETS, "enkakumon-icons.png")).convert("RGBA")
         _icons.extend(sheet.crop((j * ICON_SIZE, 0, (j + 1) * ICON_SIZE, ICON_SIZE))
+                      .resize((ICON_PX, ICON_PX), Image.NEAREST)
                       for j in range(sheet.width // ICON_SIZE))
     img.paste(_icons[i], (x, ICON_PAD), _icons[i])
 
@@ -119,7 +123,7 @@ def _top(d, title, color, period=None):
 
 
 def _star(img, on):
-    _icon(img, ICON_SETTINGS_OPEN if on else ICON_SETTINGS, WIDTH - ICON_PAD - ICON_SIZE)
+    _icon(img, ICON_SETTINGS_OPEN if on else ICON_SETTINGS, WIDTH - ICON_PAD - ICON_PX)
 
 
 def event_text(task, line):
@@ -128,8 +132,8 @@ def event_text(task, line):
 
 
 def _prompt(d, text, swatch=None):
-    """Centered, word-wrapped to MAX_LINES; the first line fits between the
-    icons. swatch: a color drawn as a 16x16 square after the last word."""
+    """Centered, word-wrapped to MAX_LINES; lines level with the icons fit
+    between them. swatch: a color drawn as a 16x16 square after the last word."""
     font, words = _font(), text.split() + ([None] if swatch else [])
     gap = d.textlength(" ", font=font)
 
@@ -137,7 +141,7 @@ def _prompt(d, text, swatch=None):
         return sum(ICON_SIZE if w is None else d.textlength(w, font=font) for w in ws) + gap * (len(ws) - 1)
 
     def span(i):
-        inset = ICON_PAD + ICON_SIZE + 4 if i == 0 else 8
+        inset = ICON_PAD + ICON_PX + 4 if TEXT_Y + i * LINE_H < ICON_PAD + ICON_PX else 8
         return inset, WIDTH - inset
 
     lines = [[]]
@@ -158,20 +162,11 @@ def _prompt(d, text, swatch=None):
                 x += d.textlength(w, font=font) + gap
 
 
-def draw_popup(img, delta):
-    """A health change at the top left: green if positive, red if negative."""
-    d = ImageDraw.Draw(img)
-    text = f"{delta:+d}"
-    w = d.textlength(text, font=_font())
-    d.rectangle([2, 2, 14 + w, 26], fill=GREEN if delta > 0 else RED)
-    d.text((8, 6), text, font=_font(), fill=WHITE)
-    return img
-
-
-def render_pet(health, state, task, status=None, line=None, speaking=False):
+def render_pet(health, state, task, status=None, line=None, speaking=False, change=0):
     """status: 0 all readings good, 1 one above warn, 2 one above 1.5x warn;
-    None = no data. line: the event's dialogue (None = the built-in prompt).
-    speaking: show the speaking frame."""
+    None = no data. line: the dialogue (with no task: shown as is; with one,
+    None = the built-in prompt). speaking: show the speaking frame. change: a
+    recent health change, drawn on the bar."""
     if state not in STATE_FRAMES or not isinstance(health, int):
         return render_message("no pet data")
     img, d = _canvas()
@@ -184,13 +179,24 @@ def render_pet(health, state, task, status=None, line=None, speaking=False):
         _prompt(d, "tap to reincarnate")
     elif task is not None:
         _prompt(d, event_text(task, line), TASK_COLORS.get(task))
+    elif line:
+        _prompt(d, line)
     frame = _frame(SPEAK_FRAMES[state] if speaking and state in SPEAK_FRAMES else STATE_FRAMES[state])
     img.paste(frame, ((WIDTH - frame.width) // 2, SPRITE_Y), frame)
 
     x0, x1, y0, y1 = 20, WIDTH - 20, 252, 268
     d.rectangle([x0, y0, x1, y1], outline=BLACK)
-    if health > 0:
-        d.rectangle([x0 + 2, y0 + 2, x0 + 2 + (x1 - x0 - 4) * min(health, 100) // 100, y1 - 2],
+    def bar_x(h):
+        return x0 + 2 + (x1 - x0 - 4) * max(0, min(h, 100)) // 100
+
+    if change:
+        kept = min(health, health - change)
+        if kept > 0:
+            d.rectangle([x0 + 2, y0 + 2, bar_x(kept), y1 - 2], fill=BLACK)
+        d.rectangle([bar_x(kept), y0 + 2, bar_x(max(health, health - change)), y1 - 2],
+                    fill=GREEN if change > 0 else RED)
+    elif health > 0:
+        d.rectangle([x0 + 2, y0 + 2, bar_x(health), y1 - 2],
                     fill=RED if health <= 50 else BLACK)
     _nav(d, "pet")
     return img
@@ -284,9 +290,9 @@ def render_settings(events, event_min, screen_sleep, voice):
     """Pet side: one row per setting (events, interval, screen sleep, voice); a tap
     on a row changes it. None = unknown."""
     img, d = _canvas()
-    d.text((8, 8), "settings", font=_font(), fill=BLACK)
+    d.text((8, (PET_TOP_H - 16) // 2), "settings", font=_font(), fill=BLACK)
     _star(img, True)
-    d.line([(0, TOP_H - 1), (STAR_X, TOP_H - 1)], fill=GREY)
+    d.line([(0, PET_TOP_H - 1), (WIDTH, PET_TOP_H - 1)], fill=GREY)
 
     def onoff(v):
         return "--" if v is None else "on" if v else "off"
@@ -296,10 +302,11 @@ def render_settings(events, event_min, screen_sleep, voice):
             ("screen sleep", onoff(screen_sleep), screen_sleep is True),
             ("voice", onoff(voice), voice is True))
     for i, (label, value, on) in enumerate(rows):
-        y = TOP_H + i * ROW_H
-        d.text((8, y + 24), label, font=_font(), fill=GREY if i == 1 and events is False else BLACK)
-        d.rectangle([160, y + 16, 232, y + 47], fill=BLACK if on else WHITE, outline=BLACK)
-        _center(d, y + 24, value, WHITE if on else BLACK, 160, 232)
+        y = PET_TOP_H + i * ROW_H
+        ty, by = y + (ROW_H - 16) // 2, y + (ROW_H - 32) // 2
+        d.text((8, ty), label, font=_font(), fill=GREY if i == 1 and events is False else BLACK)
+        d.rectangle([160, by, 232, by + 31], fill=BLACK if on else WHITE, outline=BLACK)
+        _center(d, ty, value, WHITE if on else BLACK, 160, 232)
         d.line([(0, y + ROW_H - 1), (WIDTH, y + ROW_H - 1)], fill=GREY)
     _nav(d, "pet")
     return img

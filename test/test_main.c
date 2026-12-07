@@ -314,6 +314,21 @@ static void test_ipc(void)
     CHECK(p.set.events == -1 && p.set.event_min == -1 && p.set.screen_sleep == -1 &&
           p.set.voice == -1 && p.taps == 4);
 
+    /* hold: per client, bad values ignored, cleared when the client goes */
+    CHECK(!ipc_holding(&p));
+    send_all(sv[1], "hold 1\n");
+    ipc_client_input(&p, 0);
+    CHECK(p.clients[0].hold == 1 && ipc_holding(&p));
+    send_all(sv[1], "hold 2\nhold\nhold x\n");
+    ipc_client_input(&p, 0);
+    CHECK(ipc_holding(&p));
+    send_all(sv[1], "hold 0\n");
+    ipc_client_input(&p, 0);
+    CHECK(!ipc_holding(&p));
+    send_all(sv[1], "hold 1\n");
+    ipc_client_input(&p, 0);
+    CHECK(ipc_holding(&p) && p.taps == 4);
+
     ipc_send(&p, 0, "y\n", 2);
     CHECK(read(sv[1], buf, sizeof(buf)) == 2 && memcmp(buf, "y\n", 2) == 0);
 
@@ -324,7 +339,7 @@ static void test_ipc(void)
     /* a broken client is dropped on publish, never waited on */
     CHECK(close(sv[1]) == 0);
     ipc_publish(&p, "x\n", 2);
-    CHECK(p.clients[0].fd == -1);
+    CHECK(p.clients[0].fd == -1 && !ipc_holding(&p));
 
     /* a client that hangs up is dropped on input */
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
