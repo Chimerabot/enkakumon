@@ -178,6 +178,31 @@ Outcome / what I'd do differently:
    - Q2: resolved, no fix needed (the count goes up after reset).
    - Q3: no change (accepted).
 
+### Episode 6: Reviewing Gideon's rewrite of the health rules
+- Date / session: Dec 6, 2026, 34f4ad29-2829-47c6-8528-98b08c58aff2.jsonl
+- Commits reviewed: d612b55 (Gideon)
+- What I asked: I asked for the agent to walk over Gideon's rewrite of the pet.c health rules and compared it with my step 3 version of the health rules and picked two differences to ask him about. 
+- What I questioned:
+   1. Temperature has only a max. A cold room (say 10 °C) never hurts the pet now, and humidity isn't checked at all. Was that intended?
+   2. The window doesn't restart after sleep. window_s keeps its value through a nap, so the first update after waking can happen almost immediately. Your version reset the minute on waking. Does it matter at 5-minute resolution?
+
+- His answers:
+   - It is intended that temperature only has a max. Checking humidity is also currently unnecessary.
+   - The window also does not necessarily need to restart after sleep. The current state works fine, though resetting the minute on wake may generally be a better solution.
+
+- My judgment:
+   - Q1 (temperature/humidity): Yes. I agree that temperature only needed a maximum temperature threshold. Humidity was just an extra step that could be useful for future device updates, but leaving it out doesn't make the pet less useful since it already tracks key metrics like maximum temperature, CO₂ levels, and air quality. Because the device is already handling several sensor inputs, it makes sense for a simple pet device to leave out humidity for now.
+   - Q2 (window reset): The issue isn't that there are too few readings, but that combining data from before and after an 8-hour nap doesn't make sense. For instance, the pet could lose health right after waking up because of stuffy air from the night before, even though the room is completely fine now. Because it's a small fix and Gideon agreed a reset on wake is a better solution, I think it's definitely worth doing.
+
+
+
+- Evidence: Gideon's written answers.
+
+- What changed:
+   - Q1: no change (accepted)
+   - Q2: pending: window reset on wake planned, not implemented yet
+
+
 
 
 
@@ -205,3 +230,4 @@ Outcome / what I'd do differently:
    the plan's status note disagreed on the health system. Chose the code plan;
    split the work so I write the rules in `pet.c` (handout §3.3).
    *Possible fit: revised plan.*
+
