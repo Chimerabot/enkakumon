@@ -4,9 +4,9 @@ CS370 term project (enkakumon). Per the handout (§12): 6–10 annotated
 episodes from my Claude Code sessions. Required among them:
 
 - [x] one **revised plan**
-- [ ] one **rejected diff**
+- [x] one **rejected diff**
 - [ ] one **tool-output debugging loop with real hardware evidence** (paste the evidence)
-- [ ] one **review of my partner's work** (what I questioned, the answer, what changed)
+- [x] one **review of my partner's work** (what I questioned, the answer, what changed)
 
 Transcripts (raw `.jsonl`, copied out at each milestone):
 - `14a82e35-935d-4d76-943a-69db00b536f1.jsonl` — Oct 26 (project start, `sensors.py`)
@@ -126,15 +126,89 @@ Outcome / what I'd do differently:
 
 - All sleep/wake and pet_worst tests now pass. Next time, I'd test incrementally after each state transition rather than implementing multiple branches at once, and double-check pointer member access (p->conf->...) and boundary returns as I write them.
 
+### Episode 4: Pedometer Registers
+- Date / session: Oct 27, 2026, 34f4ad29-2829-47c6-8528-98b08c58aff2.jsonl
+
+- What I asked: to start Step 1 (the C sensor daemon) by following the code plan.
+- Commits: 619329c (Step 1, driver registers), 9d1f29e (Gideon's fix)
+
+- What the agent proposed:
+  - The problem it saw: the plan said to copy the Adafruit driver's pedometer_enable/pedometer_steps. The agent pointed out that the driver uses LSM6DS33 registers (TAP_CFG 0x58, CTRL10_C 0x19, STEP_COUNTER 0x4B) even on the LSM6DSOX. On the DSOX, the pedometer lives in a separate "embedded-functions bank" (FUNC_CFG_ACCESS 0x01 → EMB_FUNC_EN_A 0x04 bit 3, steps at 0x62/0x63).
+  - The risk it named: copying the driver "may give a step count that never moves".
+  - Its caveat: it said this was "from memory, so it should be checked against the datasheet".
+  - The two options it gave: (1) datasheet-correct registers, which it recommended, or (2) mirror the driver exactly.
+- What I decided: "Let's stick with the plan…" I rejected the agent's recommended change and chose option 2.
+- What happened next: The agent wrote the driver version and put a warning in the Pi testing notes for Gideon: steps "might stay at 0".
+- The next day, Gideon replaced it with the embedded-bank registers (9d1f29e), which are the same registers the agent had suggested.
+- He also updated the code plan to say: "Do not copy the Adafruit driver's pedometer_*: it uses LSM6DS33 registers."
+- My judgment: On October 27, I stuck to Gideon’s spec because changing his design based on an AI's unverified memory didn't feel right, especially since he had the Pi and I couldn't test the register address myself. I went with the written plan, and the agent noted in his test instructions that the step count might stay at zero. Looking back, that was a reasonable call given the info I had, but still not ideal—I essentially passed along code we suspected wouldn't work. What I should have done was just pull up the LSM6DSOX datasheet right then to settle it, rather than treating it as a dilemma between Gideon's document and the AI.
+- Outcome / what I'd do differently: The step counter works now after Gideon patched the register in commit 9d1f29e. Next time, I won't let an unverified question mark pass downstream—I'll consult the datasheet or check with my partner before committing.
+
+### Episode 5: Reviewing Gideon's pedometer and UI commits
+- Date / session: Dec 4, 2026, 34f4ad29-2829-47c6-8528-98b08c58aff2.jsonl
+- Commits reviewed: 9d1f29e (Gideon), 4b5d479 (Gideon)
+- What I asked: for the agent to walk me through Gideon's commits. It suggested questions, and I picked three to send him.
+- What I questioned: 
+   - 1. Pedometer fix (9d1f29e): how did you verify it? The unit tests can't check register addresses, so I'm guessing you tested it on the Pi. Did you see steps count up when you walked around with it? If you still have the ./enkakumond --print output (or can grab a few lines), could you send it?
+
+   - 2. Pedometer fix: does the step reset clear itself? In lsm_init you set PEDO_RST_STEP (bit 7 of EMB_FUNC_SRC) to zero the count, but nothing ever clears that bit again. Did you check that the count still goes up afterwards and doesn't stay stuck at 0? Or does the datasheet say the bit clears itself?
+
+   - 3. UI warm-up text (4b5d479): is the 60 s timer measured from the right moment? It starts when the UI connects, but the SGP40's 45 s blackout starts when the daemon starts. So if the UI restarts while the daemon has been running for hours and the SGP40 is actually broken, the screen would say "warming up" for a minute when it should say "sensor offline". Is that worth fixing, or is it fine since it's only a minute? (Also, why 60 instead of 45? Just a margin?)
+
+- His answers:
+   - Pedometer testing on the Pi worked fine, the step counter incremented as intended (but I don't have any print output saved)
+   - The step reset clears itself fine, but I have not checked whether the count still goes up afterwards. This may require a fix.
+   - I think this is fine since it's only a minute, and also since the SGP40 sensor has proven reliable on long runs of the device so far. The 60-45 difference is a margin, but ultimately an unimportant one.
+
+- Follow-up (after his re-test):
+   - The step reset still clears itself as intended, and does go up afterwards.
+   - When the pet does a random interaction event and requests to go on a walk, shaking the device properly increments the step counter and fulfills the task… This works reliably across multiple requests.
+
+- My Judgement:
+   - Q1 (pedometer verification): Gideon confirmed that during random interaction events, the pet's walk task reliably detects shaking, increments steps, and successfully completes. This is more than just a vague claim that "it worked". The walk task directly depends on the hardware step counter, so passing end-to-end on the Pi shows the step counter works on the real device.
+   
+   - Q2 (step reset): This is no longer open. Gideon’s re-test on the Pi confirmed that after a reset, the counter does not get stuck at zero and continues to increment as steps are taken. The register bit behaves as expected without manual clearing in software, so no code fix was needed.
+   
+   - Q3 (warm-up timer): Starting the 60-second timer when the UI connects instead of when the daemon starts is fine to leave alone. The worst that happens is the screen says "warming up" for a minute when it shouldn't, which only happens if the UI restarts while the SGP40 is broken, and that sensor has been reliable on our long runs anyway. Asking was still worthwhile, because a good review question can have "no change" as its answer, and checking it gave me an idea of what can happen during an outage and made sure it wasn't breaking anything in the code.
+   
+- Evidence: Gideon's re-test on the Pi (reported, no saved output).
+
+- What changed:
+   - Q1: verified by Gideon's walk-task test.
+   - Q2: resolved, no fix needed (the count goes up after reset).
+   - Q3: no change (accepted).
+
+### Episode 6: Reviewing Gideon's rewrite of the health rules
+- Date / session: Dec 6, 2026, 34f4ad29-2829-47c6-8528-98b08c58aff2.jsonl
+- Commits reviewed: d612b55 (Gideon)
+- What I asked: I asked for the agent to walk over Gideon's rewrite of the pet.c health rules and compared it with my step 3 version of the health rules and picked two differences to ask him about. 
+- What I questioned:
+   1. Temperature has only a max. A cold room (say 10 °C) never hurts the pet now, and humidity isn't checked at all. Was that intended?
+   2. The window doesn't restart after sleep. window_s keeps its value through a nap, so the first update after waking can happen almost immediately. Your version reset the minute on waking. Does it matter at 5-minute resolution?
+
+- His answers:
+   - It is intended that temperature only has a max. Checking humidity is also currently unnecessary.
+   - The window also does not necessarily need to restart after sleep. The current state works fine, though resetting the minute on wake may generally be a better solution.
+
+- My judgment:
+   - Q1 (temperature/humidity): Yes. I agree that temperature only needed a maximum temperature threshold. Humidity was just an extra step that could be useful for future device updates, but leaving it out doesn't make the pet less useful since it already tracks key metrics like maximum temperature, CO₂ levels, and air quality. Because the device is already handling several sensor inputs, it makes sense for a simple pet device to leave out humidity for now.
+   - Q2 (window reset): The issue isn't that there are too few readings, but that combining data from before and after an 8-hour nap doesn't make sense. For instance, the pet could lose health right after waking up because of stuffy air from the night before, even though the room is completely fine now. Because it's a small fix and Gideon agreed a reset on wake is a better solution, I think it's definitely worth doing.
+
+
+
+- Evidence: Gideon's written answers.
+
+- What changed:
+   - Q1: no change (accepted)
+   - Q2: pending: window reset on wake planned, not implemented yet
+
+
+
+
+
 
 ### Candidates (facts only — not yet annotated)
 
-1. **Oct 27 — Step 1 plan, pedometer registers.** The agent planned first
-   (CLAUDE.md rule) and flagged that the Adafruit driver's pedometer uses
-   LSM6DS33 registers, offering datasheet-correct DSOX registers instead.
-   I chose to mirror the driver, as the code plan said. Gideon later
-   replaced it with the embedded-bank registers (`9d1f29e` "Fix pedometer").
-   *Possible fit: revised plan; reflection "least reliable against hardware".*
 2. **Oct 27 — Lab build failure.** `make` failed with
    `bits/c++config.h: No such file`; cause was `C_INCLUDE_PATH` pointing at
    gcc's C++ headers in my shell profile. Fixed by unsetting it, no code
@@ -156,3 +230,4 @@ Outcome / what I'd do differently:
    the plan's status note disagreed on the health system. Chose the code plan;
    split the work so I write the rules in `pet.c` (handout §3.3).
    *Possible fit: revised plan.*
+
