@@ -156,7 +156,7 @@ Outcome / what I'd do differently:
    - 3. UI warm-up text (4b5d479): is the 60 s timer measured from the right moment? It starts when the UI connects, but the SGP40's 45 s blackout starts when the daemon starts. So if the UI restarts while the daemon has been running for hours and the SGP40 is actually broken, the screen would say "warming up" for a minute when it should say "sensor offline". Is that worth fixing, or is it fine since it's only a minute? (Also, why 60 instead of 45? Just a margin?)
 
 - His answers:
-   - Pedometer testing on the Pi worked fine, the step counter incremented as intended (but I don't have any print output saved)"
+   - Pedometer testing on the Pi worked fine, the step counter incremented as intended (but I don't have any print output saved)
    - The step reset clears itself fine, but I have not checked whether the count still goes up afterwards. This may require a fix.
    - I think this is fine since it's only a minute, and also since the SGP40 sensor has proven reliable on long runs of the device so far. The 60-45 difference is a margin, but ultimately an unimportant one.
 
