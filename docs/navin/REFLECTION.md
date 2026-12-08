@@ -5,17 +5,13 @@ own words near the end of the project; keep notes here as things happen.
 
 ## Where the agent was most reliable against real hardware
 
-<!-- Examples to consider: datasheet conversions and CRC vectors that
-     passed unit tests; parts of the daemon that worked on the Pi first try. -->
+The I2C sensor chain worked on the first try, reading all four sensors on the bus: the SCD40, SGP40, APDS9960, and LSM6DSOX. I know this because Gideon confirmed it, and the git history shows `sensors.c` only had two occurrences of changes afterward. Once for the pedometer fix and once to add color readings. The agent was reliable here because the datasheets were clear and easy to follow. Its CRC math and byte conversions could be checked with `make test` right on the lab machine before anything ran on the Pi.
 
 ## Where the agent was least reliable against real hardware
 
-<!-- Example to consider: the LSM6DSOX pedometer registers copied from the
-     Adafruit driver (fixed by Gideon in 9d1f29e). -->
+The agent was least reliable when dealing with the LSM6DSOX pedometer registers. Unlike the other sensors, the pedometer configuration wasn't in a simple command table, so the agent had to rely on memory for the register addresses and cautioned that it wasn't certain. It actually recommended the correct datasheet registers, but because it couldn't verify its own claim without the document or hardware present, it also offered the option to mirror the Adafruit driver from our plan. I chose to stick with the plan, which meant we shipped code we suspected wouldn't work, and Gideon later had to patch it on the Pi (9d1f29e) using the exact registers the agent had originally suggested. The unreliability here wasn't bad intuition, but the inability to verify hardware registers off the Pi. Next time, whenever the agent marks hardware details as uncertain, I will check the datasheet directly or test on the Pi before committing.
 
 ## A bug the agent introduced that I caught, and how
-
-
 
 **How I caught it:**
 When I ran the test suite, the sleeping pet test (`test_pet.c:438–451`) failed with health at 79 instead of 78. I traced the numbers through the run instead of changing the check to make it pass.
