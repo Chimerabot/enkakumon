@@ -281,6 +281,9 @@ static void test_ipc(void)
     send_all(sv[1], "tapx\nTAP\n\n");
     ipc_client_input(&p, 0);
     CHECK(p.taps == 3);
+    send_all(sv[1], "surprise\nsurprise\nsurprisex\n");
+    ipc_client_input(&p, 0);
+    CHECK(p.surprises == 2 && p.taps == 3);
 
     char flood[IPC_LINE_MAX + 20];
     memset(flood, 'x', sizeof(flood) - 1);

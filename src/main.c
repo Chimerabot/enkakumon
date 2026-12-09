@@ -142,6 +142,9 @@ static void cycle(uint64_t ticks)
     d.last_cycle = t0;
     for (; d.ipc.taps > 0; d.ipc.taps--)
         pet_tap(&d.pet);
+    if (d.ipc.surprises > 0)
+        pet_surprise(&d.pet);
+    d.ipc.surprises = 0;
     bool save_now = apply_settings();
     d.pet.hold = ipc_holding(&d.ipc);
     pet_update(&d.pet, &r, dt);

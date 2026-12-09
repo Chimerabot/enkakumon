@@ -185,6 +185,8 @@ static void handle_line(struct ipc *p, struct ipc_client *cl, const char *line, 
     text[len] = '\0';
     if (strcmp(text, "tap") == 0)
         p->taps++;
+    if (strcmp(text, "surprise") == 0)
+        p->surprises++;
     parse_cmd(text, "history ", 1, 100000, &cl->history_req);
     parse_cmd(text, "hold ", 0, 1, &cl->hold);
     parse_cmd(text, "set events ", 0, 1, &p->set.events);

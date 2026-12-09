@@ -190,6 +190,24 @@ static void test_tasks(void)
     run(&p, &r, 1);
     CHECK(p.task != TASK_NONE && p.task_s == (p.task == TASK_TALK ? PET_TALK_S : PET_TASK_S));
 
+    /* pet_surprise starts one at once, even with events off */
+    p = fresh(80);
+    p.set.events = false;
+    pet_surprise(&p);
+    CHECK(p.task != TASK_NONE && p.task_s == (p.task == TASK_TALK ? PET_TALK_S : PET_TASK_S));
+    /* ignored while busy, dead or asleep */
+    p = fresh(80);
+    pet_start_task(&p, TASK_MUSIC);
+    pet_surprise(&p);
+    CHECK(p.task == TASK_MUSIC && p.task_s == PET_TASK_S);
+    p = fresh(0);
+    pet_surprise(&p);
+    CHECK(p.task == TASK_NONE);
+    p = fresh(80);
+    p.asleep = true;
+    pet_surprise(&p);
+    CHECK(p.task == TASK_NONE);
+
     /* hold: the timer waits, then runs on; a running surprise is unaffected */
     pet_init(&p, &conf);
     p.task_s = 2;

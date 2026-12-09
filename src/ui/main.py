@@ -10,7 +10,8 @@ Data, the top-left button cycles the screen (four metrics, then "other") and
 the top-right one the period. The 10-minute view is drawn from the live
 lines; longer periods are asked of the daemon ("history <minutes>") and
 refreshed each minute. On Pet, a tap is sent to the daemon (it hatches a new
-pet if this one is dead), except on the settings button at the top right.
+pet if this one is dead), except on the settings button at the top right and
+the status icon at the top left, which starts a random surprise now.
 A tap on a setting sends "set <name> <value>"; the daemon stores the
 settings and echoes them in every line. Any health change shows on the
 health bar for HEALTH_FLASH_S. While the UI is off the Pet screen it sends
@@ -30,7 +31,8 @@ off and nothing is drawn or asked for. Motion or a tap wakes it; that tap
 does nothing else.
 
 Acceptance tests (on the Pi):
-  the Pet side shows on start; buttons respond in under 1 s; the CO2 graph
+  the Pet side shows on start; buttons respond in under 1 s; tapping the
+  status icon starts a surprise; the CO2 graph
   fills over time; the 1 h to 48 h periods show stored history, with a
   dashed grey line where the device was off; the settings button opens settings and each row
   changes within 1 s and survives a reboot; with voice on, a surprise is
@@ -394,6 +396,9 @@ def main(argv):
                     screen = (screen + 1) % (len(METRICS) + 1)
             elif side != "data" and y < ui.PET_TOP_H and x >= ui.STAR_X:
                 side = "settings" if side == "pet" else "pet"
+            elif side == "pet" and y < ui.PET_TOP_H and x < ui.STATUS_X \
+                    and latest.get("state") != "dead":
+                client.send("surprise\n")
             elif side == "settings":
                 change = setting_tap((y - ui.PET_TOP_H) // ui.ROW_H, latest)
                 if change is not None:

@@ -46,6 +46,20 @@ void pet_start_task(struct pet *p, enum pet_task t)
     p->progress = 0.0;
 }
 
+static enum pet_task random_task(void)
+{
+    long k = random() % 4;
+
+    return k == 0 ? (enum pet_task)(TASK_RED + random() % 3)
+           : k == 1 ? TASK_WALK : k == 2 ? TASK_MUSIC : TASK_TALK;
+}
+
+void pet_surprise(struct pet *p)
+{
+    if (p->health > 0 && !p->asleep && p->task == TASK_NONE)
+        pet_start_task(p, random_task());
+}
+
 static bool color_shown(const struct pet *p, const struct readings *r)
 {
     double want = r->red, a = r->green, b = r->blue;
@@ -126,11 +140,8 @@ void pet_update(struct pet *p, const struct readings *r, double dt)
     }
 
     if (p->task == TASK_NONE) {
-        if (p->set.events && !p->hold && (p->task_s -= dt) <= 0) {
-            long k = random() % 4;
-            pet_start_task(p, k == 0 ? (enum pet_task)(TASK_RED + random() % 3)
-                              : k == 1 ? TASK_WALK : k == 2 ? TASK_MUSIC : TASK_TALK);
-        }
+        if (p->set.events && !p->hold && (p->task_s -= dt) <= 0)
+            pet_start_task(p, random_task());
     } else if (task_done(p, r, dt, new_steps)) {
         p->health += PET_TASK_REWARD;
         schedule_next(p);

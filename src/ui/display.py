@@ -36,6 +36,7 @@ TOP_H = 32       # Data: the screen and period buttons
 PET_TOP_H = 40   # Pet and Settings: the icon bar
 PERIOD_X = 176   # Data: taps right of this change the period
 STAR_X = 200     # Pet: taps right of this (in the icon bar) open or close settings
+STATUS_X = 40    # Pet: taps left of this (in the icon bar) start a surprise
 ROW_H = 62       # Settings: one row per setting, from PET_TOP_H down
 NAV_Y = 288      # all: the pet / data buttons
 

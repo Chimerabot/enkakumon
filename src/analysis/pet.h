@@ -13,7 +13,8 @@
  * awake (10-20 by default), one of color, walk, music or talk, equally
  * likely. A task runs for PET_TASK_S. Done in time: +15; not: -15. Talk
  * only shows dialogue for PET_TALK_S, with no health change. While hold
- * is set (a UI is off the Pet screen) the countdown to the next one waits. Color: the asked channel is >= PET_COLOR_RATIO times
+ * is set (a UI is off the Pet screen) the countdown to the next one waits.
+ * pet_surprise (a tap on the UI's status icon) starts one at once. Color: the asked channel is >= PET_COLOR_RATIO times
  * each other channel. Walk: PET_WALK_STEPS new steps. Music: PET_MUSIC_S
  * seconds at >= PET_MUSIC_DB.
  *
@@ -27,7 +28,7 @@
  *
  * Acceptance tests (test/test_pet.c): update rule and averaging, null
  * skipping, clamping, states, sleep and wake, death and hatching, each task's
- * success and timeout, talk's end without a health change, settings (off, interval, kept on hatch), save/load round-trip and corrupt files, clean_exit.
+ * success and timeout, pet_surprise, talk's end without a health change, settings (off, interval, kept on hatch), save/load round-trip and corrupt files, clean_exit.
  */
 #ifndef ENKAKUMON_PET_H
 #define ENKAKUMON_PET_H
@@ -87,6 +88,9 @@ void pet_configure(struct pet *p, const struct pet_settings *s);
 
 /* Starts a surprise now (pet_update picks them at random). */
 void pet_start_task(struct pet *p, enum pet_task t);
+
+/* Starts a random surprise now, even with events off; ignored if dead, asleep or busy. */
+void pet_surprise(struct pet *p);
 
 enum pet_state pet_state(const struct pet *p);
 const char *pet_state_name(enum pet_state s);
