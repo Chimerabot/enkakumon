@@ -1,8 +1,5 @@
 # REFLECTION — Navin Mani
 
-CS370 term project (enkakumon). One page (handout §12). Write it in your
-own words near the end of the project; keep notes here as things happen.
-
 ## Where the agent was most reliable against real hardware
 
 The I2C sensor chain worked on the first try, reading all four sensors on the bus: the SCD40, SGP40, APDS9960, and LSM6DSOX. I know this because Gideon confirmed it, and the git history shows `sensors.c` only had two occurrences of changes afterward. Once for the pedometer fix and once to add color readings. The agent was reliable here because the datasheets were clear and easy to follow. Its CRC math and byte conversions could be checked with `make test` right on the lab machine before anything ran on the Pi.
@@ -32,7 +29,4 @@ The test comment claimed health drops "whether the waking call itself counts or 
 
 **What I learned:**
 When a test fails, you shouldn't just tweak the assertion or weaken the check to get green tests. Tracing why the math was off showed me the test was right, and fixing the actual logic kept bad data from sneaking into the minute readings.
-
-## Notes as we go
-- "Nov 17- 18: wrote all Step 3 rules; tests green."
 
